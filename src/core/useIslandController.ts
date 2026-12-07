@@ -1,5 +1,6 @@
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState, type WheelEvent } from "react";
-import { command, isTauri, useTauriEvent } from "./bridge";
+import { MUSIC_PROVIDER, type MusicState, setVolume } from "../modules/music/hooks/useMusic";
+import { command, getProvider, isTauri, useTauriEvent } from "./bridge";
 import { usePluginEntries, usePluginModules } from "./plugins/modules";
 import {
 	behaviorSettings,
@@ -108,8 +109,22 @@ export function useIslandController(modules: IslandModule[]) {
 	useTauriEvent("island://press-outside", hover.onPressOutside);
 	usePressOutsideInBrowser(hover.onPressOutside);
 
-	const onWheel = useWheelTabs(
-		mode === "expanded",
+	// Ctrl+K jumps straight to the Launcher command palette when the island is open.
+	useEffect(() => {
+		if (mode !== "expanded") return;
+		const onKey = (e: KeyboardEvent) => {
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+				e.preventDefault();
+				selectTab(LAUNCHER);
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [mode, selectTab]);
+
+	const onWheel = useWheelActions(
+		mode,
+		primary?.module.id,
 		tabs.map((e) => e.module.id),
 		focusedId,
 		selectTab,
@@ -186,7 +201,7 @@ function usePressOutsideInBrowser(onPressOutside: () => void) {
 	useEffect(() => {
 		if (isTauri) return;
 		const onDown = (e: PointerEvent) => {
-			if (!(e.target as Element).closest("[data-hit]")) latest.current();
+			if (!(e.target instanceof Element) || !e.target.closest("[data-hit]")) latest.current();
 		};
 		window.addEventListener("pointerdown", onDown);
 		return () => window.removeEventListener("pointerdown", onDown);
@@ -196,9 +211,21 @@ function usePressOutsideInBrowser(onPressOutside: () => void) {
 /** Fullscreen apps hide the island. */
 function useFullscreen() {
 	const [fullscreen, setFullscreen] = useState(false);
-	useTauriEvent<boolean>("island://fullscreen", setFullscreen);
+	const gotEvent = useRef(false);
+	useTauriEvent<boolean>("island://fullscreen", (v) => {
+		gotEvent.current = true;
+		setFullscreen(v);
+	});
 	useEffect(() => {
-		command<boolean>("is_fullscreen_active").then((v) => setFullscreen(!!v));
+		let cancelled = false;
+		command<boolean>("is_fullscreen_active")
+			.then((v) => {
+				if (!cancelled && !gotEvent.current) setFullscreen(!!v);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
 	}, []);
 	return fullscreen;
 }
@@ -235,13 +262,36 @@ function tabBar(entries: ModuleEntry[], settings: Settings, focusedId: string | 
 	);
 }
 
-/** Mouse wheel over the open island flips through the tabs. */
-function useWheelTabs(enabled: boolean, tabIds: string[], current: string | null, select: (id: string) => void) {
+/**
+ * Mouse wheel over the expanded island flips through tabs; over the compact
+ * Music pill, it adjusts master system volume smoothly.
+ */
+function useWheelActions(
+	mode: IslandMode,
+	primaryId: string | undefined,
+	tabIds: string[],
+	current: string | null,
+	select: (id: string) => void,
+) {
 	const lastWheel = useRef(0);
+	const lastVolumeWheel = useRef(0);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the joined ids so a new array with the same tabs keeps the callback
 	return useCallback(
 		(e: WheelEvent) => {
-			if (!enabled || Math.abs(e.deltaY) < 4) return;
+			if (Math.abs(e.deltaY) < 4) return;
+			if (mode === "compact" && primaryId === MUSIC_PROVIDER) {
+				const now = performance.now();
+				if (now - lastVolumeWheel.current < 40) return;
+				lastVolumeWheel.current = now;
+				const music = getProvider<MusicState>(MUSIC_PROVIDER);
+				const vol = music?.volume;
+				if (!vol) return;
+				const delta = -Math.sign(e.deltaY) * 0.04;
+				const next = Math.round(Math.min(1, Math.max(0, vol.level + delta)) * 100) / 100;
+				setVolume({ target: "system", level: next, ...(vol.muted && delta > 0 ? { muted: false } : {}) });
+				return;
+			}
+			if (mode !== "expanded") return;
 			// Scrollable content (chat, lists) keeps the wheel for itself.
 			if ((e.target as Element).closest("[data-scroll]")) return;
 			const now = performance.now();
@@ -251,6 +301,6 @@ function useWheelTabs(enabled: boolean, tabIds: string[], current: string | null
 			const next = tabIds[Math.min(tabIds.length - 1, Math.max(0, i + Math.sign(e.deltaY)))];
 			if (next && next !== current) select(next);
 		},
-		[enabled, current, tabIds.join(), select],
+		[mode, primaryId, current, tabIds.join(), select],
 	);
 }

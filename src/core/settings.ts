@@ -52,12 +52,17 @@ export async function startSettings() {
 		notify();
 		return;
 	}
+	let changedWhileLoading = false;
 	await listen<Values>("settings://changed", (e) => {
+		changedWhileLoading = true;
 		values = e.payload;
 		notify();
 	});
-	values = (await command<Values>("get_settings")) ?? {};
-	notify();
+	const initial = await command<Values>("get_settings");
+	if (!changedWhileLoading && initial) {
+		values = initial;
+		notify();
+	}
 }
 
 /** Current settings outside React. */
@@ -66,7 +71,15 @@ export const getSettings = (): Values => values;
 export const subscribeSettings = subscribe;
 
 export function readSetting<T>(all: Values, def: SettingDef<T>): T {
-	return (def.key in all ? all[def.key] : def.default) as T;
+	if (!(def.key in all)) return def.default;
+	const raw = all[def.key];
+	const fallback = def.default;
+	if (fallback === null) return (raw === undefined ? fallback : raw) as T;
+	if (Array.isArray(fallback)) return (Array.isArray(raw) ? raw : fallback) as T;
+	if (typeof fallback === "boolean") return (typeof raw === "boolean" ? raw : fallback) as T;
+	if (typeof fallback === "number") return (typeof raw === "number" && Number.isFinite(raw) ? raw : fallback) as T;
+	if (typeof fallback === "string") return (typeof raw === "string" ? raw : fallback) as T;
+	return (raw !== undefined && raw !== null ? raw : fallback) as T;
 }
 
 /** Whole settings map (re-renders on any change). */

@@ -6,6 +6,7 @@ interface SessionRecord {
 	lastInteractedTime: number;
 }
 
+const MAX_SESSIONS = 32;
 const sessions = new Map<string, SessionRecord>();
 let activeSessionId: string | null = null;
 let lastSwitchTime = 0;
@@ -14,6 +15,10 @@ const HYSTERESIS_MS = 600;
 export function recordSession(state: UniversalMediaState): void {
 	const now = Date.now();
 	const existing = sessions.get(state.sessionId);
+	if (!existing && sessions.size >= MAX_SESSIONS) {
+		const oldest = sessions.keys().next().value;
+		if (oldest !== undefined) sessions.delete(oldest);
+	}
 
 	sessions.set(state.sessionId, {
 		state,
@@ -51,8 +56,8 @@ export function selectActiveSession(current: UniversalMediaState | null, isPinne
 		return current;
 	}
 
-	// If paused and we have an active session within grace period
-	if (activeSessionId) {
+	// If paused and a different session was active recently, keep it within grace period.
+	if (activeSessionId && activeSessionId !== current.sessionId) {
 		const rec = sessions.get(activeSessionId);
 		if (rec && now - rec.lastActiveTime < 15_000) {
 			return rec.state;

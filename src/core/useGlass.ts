@@ -86,14 +86,20 @@ export function useGlass(level: GlassLevel) {
 
 	useEffect(() => {
 		const root = document.documentElement;
-		// Only apply a dark fallback tint for non-glass dark themes when native glass is enabled
-		if (enabled && root.dataset.glassTheme !== "true" && root.dataset.light !== "true") {
-			root.style.setProperty("--island", GLASS_TINT);
-		} else {
-			root.style.removeProperty("--island");
-		}
+		const syncTint = () => {
+			// Only apply a dark fallback tint for non-glass dark themes when native glass is enabled
+			if (enabled && root.dataset.glassTheme !== "true" && root.dataset.light !== "true") {
+				root.style.setProperty("--island", GLASS_TINT);
+			} else {
+				root.style.removeProperty("--island");
+			}
+		};
+		syncTint();
+		const observer = new MutationObserver(syncTint);
+		observer.observe(root, { attributes: true, attributeFilter: ["data-theme", "data-light", "data-glass-theme"] });
 		if (!isTauri)
 			return () => {
+				observer.disconnect();
 				root.style.removeProperty("--island");
 			};
 
@@ -129,6 +135,7 @@ export function useGlass(level: GlassLevel) {
 			raf = requestAnimationFrame(tick);
 		}
 		return () => {
+			observer.disconnect();
 			cancelAnimationFrame(raf);
 			if (root.dataset.glassTheme !== "true") {
 				root.style.removeProperty("--island");

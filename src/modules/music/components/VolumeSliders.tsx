@@ -93,7 +93,9 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 		const appName = music.appName?.toLowerCase() || "";
 		const currentStem = music.appId?.toLowerCase() || "";
 		const targetName = app.name.toLowerCase();
-		return !appName.includes(targetName) && !currentStem.includes(targetName);
+		const matchesName = appName && (appName.includes(targetName) || targetName.includes(appName));
+		const matchesId = currentStem !== "" && currentStem.includes(targetName);
+		return !matchesName && !matchesId;
 	});
 
 	const hasMixer = (isMasterVolume && Boolean(music.appVolume)) || otherApps.length > 0;
@@ -102,6 +104,7 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 		<div className="relative flex items-center gap-1.5 select-none shrink-0" data-no-drag>
 			{primaryVolume && (
 				<VolumeSlider
+					key={isMasterVolume ? "system" : music.appId || "app"}
 					name={primaryName}
 					volume={primaryVolume}
 					icon={primaryIcon}
@@ -114,7 +117,7 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 					<button
 						type="button"
 						className={cn(
-							"flex h-7 max-w-26 sm:max-w-28 items-center gap-1.5 rounded-[12px] bg-card hover:bg-white/10 dark:hover:bg-white/15 border border-hairline px-2 shadow-xs text-text-dim transition-all duration-200 active:scale-95 shrink-0",
+							"flex h-7 max-w-22 sm:max-w-24 items-center gap-1.5 rounded-[12px] bg-card hover:bg-white/10 dark:hover:bg-white/15 border border-hairline px-2 shadow-xs text-text-dim transition-all duration-200 active:scale-95 shrink-0 cursor-pointer",
 							showDeviceRouter && "bg-white/[0.18] text-text ring-1 ring-accent/40 border-hairline",
 						)}
 						title={activeDevice ? `${activeDevice.name} · ${t("music.switchOutput")}` : t("music.audioOutput")}
@@ -269,16 +272,27 @@ export function VolumeSlider({
 	};
 
 	const percent = Math.round(shown.level * 100);
+	const [dragging, setDragging] = useState(false);
+
 	return (
 		<div
-			className="flex h-7 shrink-0 items-center gap-1.5 rounded-[12px] bg-card hover:bg-white/10 dark:hover:bg-white/15 border border-hairline shadow-xs pr-2 pl-1.5 transition-colors duration-200"
+			className={cn(
+				"group/vol flex h-7 shrink-0 items-center gap-1.5 rounded-[12px] bg-card hover:bg-white/10 dark:hover:bg-white/15 border border-hairline shadow-xs pr-2 pl-1.5 transition-colors duration-200",
+				dragging && "border-accent/45 bg-white/12",
+			)}
 			onClick={(e) => e.stopPropagation()}
+			onWheel={(e) => {
+				if (Math.abs(e.deltaY) < 4) return;
+				e.stopPropagation();
+				const delta = -Math.sign(e.deltaY) * 0.04;
+				setLevel(shown.level + delta);
+			}}
 		>
 			<button
 				type="button"
 				className={cn(
-					"grid size-4.5 place-items-center text-text-dim transition-[opacity,color,transform] duration-200 hover:text-text active:scale-88 [&_img]:size-3.5",
-					shown.muted && "opacity-40",
+					"grid size-4.5 place-items-center text-text-dim transition-[opacity,color,transform] duration-200 hover:text-text active:scale-88 [&_img]:size-3.5 cursor-pointer",
+					shown.muted && "opacity-40 text-danger",
 				)}
 				title={t(shown.muted ? "music.unmute" : "music.mute", { name })}
 				onClick={() => change({ muted: !shown.muted })}
@@ -287,7 +301,7 @@ export function VolumeSlider({
 			</button>
 
 			<div
-				className="group/track flex h-full w-16 sm:w-18 min-w-8 flex-none cursor-pointer touch-none items-center outline-none"
+				className="group/track relative flex h-full w-14 sm:w-16 min-w-8 flex-none cursor-pointer touch-none items-center outline-none"
 				role="slider"
 				tabIndex={0}
 				title={`${name} · ${percent}%`}
@@ -296,14 +310,23 @@ export function VolumeSlider({
 				aria-valuemax={100}
 				aria-valuenow={percent}
 				onPointerDown={(e) => {
+					e.stopPropagation();
 					e.currentTarget.setPointerCapture(e.pointerId);
+					setDragging(true);
 					island.keepOpen(true, "volume");
 					slide(e);
 				}}
 				onPointerMove={(e) => {
 					if (e.currentTarget.hasPointerCapture(e.pointerId)) slide(e);
 				}}
-				onLostPointerCapture={() => island.keepOpen(false, "volume")}
+				onPointerUp={() => {
+					setDragging(false);
+					island.keepOpen(false, "volume");
+				}}
+				onLostPointerCapture={() => {
+					setDragging(false);
+					island.keepOpen(false, "volume");
+				}}
 				onKeyDown={(e) => {
 					const step = { ArrowRight: KEY_STEP, ArrowUp: KEY_STEP, ArrowLeft: -KEY_STEP, ArrowDown: -KEY_STEP }[e.key];
 					if (step === undefined) return;
@@ -311,16 +334,39 @@ export function VolumeSlider({
 					setLevel(shown.level + step);
 				}}
 			>
-				<div className="relative h-1 flex-1 overflow-hidden rounded-full bg-black/20 dark:bg-white/16 transition-[height] duration-200 ease-[ease] group-hover/track:h-1.5 group-focus-visible/track:h-1.5">
+				<div className="relative h-1.25 w-full overflow-hidden rounded-full bg-black/20 dark:bg-white/16 transition-[height] duration-150 ease-[ease] group-hover/vol:h-1.75 group-focus-visible/track:h-1.75">
 					<div
 						className={cn(
-							"absolute inset-0 origin-left rounded-[inherit] bg-text transition-transform duration-120 ease-out",
-							shown.muted && "opacity-40",
+							"absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-100 ease-out shadow-[0_0_8px_var(--accent,rgba(255,255,255,0.3))]",
+							shown.muted && "bg-text/35 shadow-none",
 						)}
-						style={{ transform: `scaleX(${shown.level})` }}
+						style={{ width: `${shown.level * 100}%` }}
 					/>
 				</div>
+				{/* Subtle Thumb on Hover / Drag */}
+				<div
+					className={cn(
+						"pointer-events-none absolute top-1/2 -translate-y-1/2 size-2.5 rounded-full bg-white shadow-[0_0_6px_rgba(0,0,0,0.45)] transition-[opacity,transform] duration-150",
+						dragging
+							? "opacity-100 scale-110"
+							: "opacity-0 scale-75 group-hover/vol:opacity-100 group-hover/vol:scale-100",
+					)}
+					style={{ left: `calc(${shown.level * 100}% - 5px)` }}
+				/>
 			</div>
+
+			<span
+				className={cn(
+					"min-w-6.5 text-right text-[10px] font-mono font-semibold tabular-nums transition-colors duration-150",
+					shown.muted
+						? "text-text-faint line-through"
+						: dragging
+							? "text-text"
+							: "text-text-dim group-hover/vol:text-text",
+				)}
+			>
+				{percent}%
+			</span>
 		</div>
 	);
 }

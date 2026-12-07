@@ -245,6 +245,10 @@ impl SettingDef {
 }
 
 /// `[a-z0-9-]`, no leading/trailing dash: safe in setting keys, URLs and paths.
+pub fn check_plugin_id(id: &str) -> Result<(), String> {
+    check_id("id", id, 2, 48)
+}
+
 fn check_id(what: &str, id: &str, min: usize, max: usize) -> Result<(), String> {
     let ok = (min..=max).contains(&id.len())
         && id

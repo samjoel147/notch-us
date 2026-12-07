@@ -5,7 +5,7 @@ import { Card, Row } from "../../components/ui/card";
 import { command, isTauri } from "../../core/bridge";
 import { useT } from "../../core/i18n";
 
-const REPO_URL = "https://github.com/HeyyCzer/windows-island";
+const REPO_URL = "https://github.com/samjoel147/notch-us";
 
 type UpdateStatus =
 	| { state: "idle" | "checking" | "latest" | "dev" | "portable" | "store" | "error" }

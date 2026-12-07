@@ -63,10 +63,14 @@ jobs:
       - name: Build frontend
         run: bun run build
 
-      # Verification Stage: Backend lint
+      # Verification Stage: Backend lint & tests
       - name: Clippy
         working-directory: src-tauri
         run: cargo clippy -- -D warnings
+
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test --lib
 
       # Optional Version Bump
       - name: Bump version

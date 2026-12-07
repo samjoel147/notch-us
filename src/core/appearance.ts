@@ -60,10 +60,13 @@ export interface Appearance {
 	/** Frosted glass: the desktop behind the island shows through, blurred. */
 	glass: GlassLevel;
 	idleClock: boolean;
+	scale: number;
 }
 
 export function borderColors(border: string, custom: string[]): string[] {
-	if (border === "custom") return custom.length >= 2 ? custom.slice(0, 2) : ["#BF5AF2", "#64D2FF"];
+	if (border === "custom") {
+		return Array.isArray(custom) && custom.length >= 2 ? custom.slice(0, 2) : ["#BF5AF2", "#64D2FF"];
+	}
 	return BORDER_PRESETS.find((p) => p.id === border)?.colors ?? [];
 }
 
@@ -74,6 +77,8 @@ export function useAppearance(): Appearance {
 	const theme = (readSetting(s, appearanceSettings.theme) as ThemeId) || "dark";
 	const rawGlass = glassLevel(readSetting(s, appearanceSettings.glass));
 	const glass = theme === "glass-dark" || theme === "glass-light" ? "strong" : rawGlass;
+	const rawScale = Number(readSetting(s, appearanceSettings.scale));
+	const scale = Number.isFinite(rawScale) ? Math.min(1.15, Math.max(0.85, rawScale / 100)) : 1;
 	return {
 		style,
 		theme,
@@ -84,6 +89,7 @@ export function useAppearance(): Appearance {
 		glow: readSetting(s, appearanceSettings.glow),
 		glass,
 		idleClock: readSetting(s, appearanceSettings.idleClock),
+		scale,
 	};
 }
 

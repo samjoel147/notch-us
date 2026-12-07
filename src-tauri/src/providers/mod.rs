@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::hub::Hub;
 
@@ -40,6 +40,9 @@ pub trait Provider: Send + Sync + 'static {
 
     /// Spawn whatever background work the provider needs. Must not block.
     fn start(self: Arc<Self>, hub: Arc<Hub>);
+
+    /// Pause or resume background polling when the user toggles `module.<id>.enabled`.
+    fn set_enabled(&self, _enabled: bool) {}
 
     /// Handle an action sent from the UI via `provider_action`.
     fn action(&self, action: &str, _payload: Value) -> Result<Value, String> {
@@ -75,6 +78,24 @@ pub fn now_ms() -> u64 {
 }
 
 pub struct Providers(pub Vec<Arc<dyn Provider>>);
+
+/// Forward `module.<id>.enabled` toggles to the matching provider.
+pub fn sync_setting(app: &AppHandle, key: &str, value: &Value) {
+    let Some(id) = key
+        .strip_prefix("module.")
+        .and_then(|rest| rest.strip_suffix(".enabled"))
+    else {
+        return;
+    };
+    let Some(enabled) = value.as_bool() else {
+        return;
+    };
+    if let Some(providers) = app.try_state::<Providers>()
+        && let Some(provider) = providers.0.iter().find(|p| p.id() == id)
+    {
+        provider.set_enabled(enabled);
+    }
+}
 
 #[tauri::command]
 pub fn get_snapshot(hub: State<Arc<Hub>>) -> std::collections::HashMap<String, Value> {

@@ -106,12 +106,13 @@ export function MusicThemeProvider({
 							muted: artworkMuted ?? artworkVibrant,
 							secondary: artworkSecondary ?? artworkMuted ?? artworkVibrant,
 							complementary: artworkComplementary ?? artworkVibrant,
-							backgroundCompatible: artworkBackgroundCompatible ?? `${artworkVibrant}18`,
+							backgroundCompatible:
+								artworkBackgroundCompatible ?? `color-mix(in srgb, ${artworkVibrant} 10%, transparent)`,
 							glow: providerGlowColor,
 							luminance: 0.5,
 							saturation: 0.5,
-							isDark: !systemIsDark,
-							isLight: systemIsDark,
+							isDark: systemIsDark,
+							isLight: !systemIsDark,
 							isMonochrome: false,
 						}
 					: null,
@@ -137,12 +138,13 @@ export function MusicThemeProvider({
 				muted: artworkMuted ?? tokens.accentPrimary,
 				secondary: artworkSecondary ?? artworkMuted ?? tokens.accentPrimary,
 				complementary: artworkComplementary ?? tokens.accentPrimary,
-				backgroundCompatible: artworkBackgroundCompatible ?? `${tokens.accentPrimary}18`,
+				backgroundCompatible:
+					artworkBackgroundCompatible ?? `color-mix(in srgb, ${tokens.accentPrimary} 10%, transparent)`,
 				glow: providerGlowColor,
 				luminance: 0.5,
 				saturation: 0.5,
-				isDark: !systemIsDark,
-				isLight: systemIsDark,
+				isDark: systemIsDark,
+				isLight: !systemIsDark,
 				isMonochrome: false,
 			}),
 		[

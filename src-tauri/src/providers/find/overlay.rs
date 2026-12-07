@@ -144,11 +144,12 @@ fn run(pending: Arc<Mutex<Option<Msg>>>, below: Option<isize>, ready: mpsc::Send
                             };
                             // Painting moves the window over its marks.
                             let Some(area) = area(group.rect, &group.marks) else {
+                                let _ = ShowWindow(hwnd, SW_HIDE);
                                 continue;
                             };
                             paint(hwnd, area, &group.marks);
                             let after = below.map(|h| HWND(h as *mut _)).unwrap_or(HWND_TOPMOST);
-                            let _ = SetWindowPos(
+                            if SetWindowPos(
                                 hwnd,
                                 Some(after),
                                 0,
@@ -156,7 +157,19 @@ fn run(pending: Arc<Mutex<Option<Msg>>>, below: Option<isize>, ready: mpsc::Send
                                 0,
                                 0,
                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                            );
+                            )
+                            .is_err()
+                            {
+                                let _ = SetWindowPos(
+                                    hwnd,
+                                    Some(HWND_TOPMOST),
+                                    0,
+                                    0,
+                                    0,
+                                    0,
+                                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                                );
+                            }
                         }
                     }
                     Some(Msg::Hide) => {

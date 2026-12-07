@@ -168,7 +168,7 @@ pub fn relabel(app: &AppHandle) {
     let _ = items.autostart.set_text(t("tray.autostart"));
     let _ = items.recenter.set_text(t("tray.recenter"));
     let _ = items.quit.set_text(t("tray.quit"));
-    if let Some((item, version)) = &*items.update.lock().unwrap() {
+    if let Some((item, version)) = &*items.update.lock().unwrap_or_else(|e| e.into_inner()) {
         let _ = item.set_text(update_label(app, version));
     }
 }
@@ -178,7 +178,7 @@ pub fn show_update(app: &AppHandle, version: &str) {
     let Some(items) = app.try_state::<TrayItems>() else {
         return;
     };
-    let mut update = items.update.lock().unwrap();
+    let mut update = items.update.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((item, current)) = &mut *update {
         *current = version.to_string();
         let _ = item.set_text(update_label(app, version));

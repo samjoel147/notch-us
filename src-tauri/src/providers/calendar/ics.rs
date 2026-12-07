@@ -317,22 +317,49 @@ fn when(p: &Prop) -> Option<(DateTime<Tz>, bool)> {
 }
 
 fn at_local_midnight(date: NaiveDate) -> Option<DateTime<Tz>> {
-    Tz::LOCAL
-        .from_local_datetime(&date.and_hms_opt(0, 0, 0)?)
-        .earliest()
+    for hour in 0..4 {
+        if let Some(naive) = date.and_hms_opt(hour, 0, 0)
+            && let Some(dt) = Tz::LOCAL.from_local_datetime(&naive).earliest()
+        {
+            return Some(dt);
+        }
+    }
+    None
 }
 
 /// IANA names ("America/Sao_Paulo"), also behind the "/mozilla.org/…/" prefix
-/// some apps add. Windows names (Outlook) fall back to local time.
+/// some apps add, plus common Windows/Outlook timezone names.
 fn timezone(id: &str) -> Option<Tz> {
     let id = id.trim();
     let parse = |s: &str| s.parse::<chrono_tz::Tz>().ok().map(Tz::Tz);
-    parse(id).or_else(|| {
-        let parts: Vec<&str> = id.trim_matches('/').split('/').collect();
-        (2..=3)
-            .filter(|n| parts.len() >= *n)
-            .find_map(|n| parse(&parts[parts.len() - n..].join("/")))
-    })
+    let win_to_iana = |s: &str| -> Option<&'static str> {
+        Some(match s {
+            "UTC" | "Coordinated Universal Time" => "UTC",
+            "Eastern Standard Time" => "America/New_York",
+            "Central Standard Time" => "America/Chicago",
+            "Mountain Standard Time" => "America/Denver",
+            "Pacific Standard Time" => "America/Los_Angeles",
+            "GMT Standard Time" => "Europe/London",
+            "W. Europe Standard Time" => "Europe/Berlin",
+            "Romance Standard Time" => "Europe/Paris",
+            "Central European Standard Time" => "Europe/Warsaw",
+            "E. South America Standard Time" => "America/Sao_Paulo",
+            "India Standard Time" => "Asia/Kolkata",
+            "China Standard Time" => "Asia/Shanghai",
+            "Tokyo Standard Time" => "Asia/Tokyo",
+            "Korea Standard Time" => "Asia/Seoul",
+            "AUS Eastern Standard Time" => "Australia/Sydney",
+            _ => return None,
+        })
+    };
+    parse(id)
+        .or_else(|| win_to_iana(id).and_then(parse))
+        .or_else(|| {
+            let parts: Vec<&str> = id.trim_matches('/').split('/').collect();
+            (2..=3)
+                .filter(|n| parts.len() >= *n)
+                .find_map(|n| parse(&parts[parts.len() - n..].join("/")))
+        })
 }
 
 /// `[+-]P[nW][nD][T[nH][nM][nS]]` in ms.
@@ -627,6 +654,7 @@ END:VCALENDAR\r\n";
     fn resolves_timezones() {
         assert!(timezone("Europe/Lisbon").is_some());
         assert!(timezone("/mozilla.org/20050126_1/America/New_York").is_some());
-        assert!(timezone("E. South America Standard Time").is_none());
+        assert!(timezone("E. South America Standard Time").is_some());
+        assert!(timezone("Mars/Olympus_Mons").is_none());
     }
 }

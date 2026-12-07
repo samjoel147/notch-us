@@ -81,10 +81,13 @@ export function SoundControlDeck() {
 	};
 
 	return (
-		<div className="relative mb-2.5 flex flex-col gap-2 rounded-2xl border border-hairline bg-card/65 p-2.5 shadow-xs backdrop-blur-md">
+		<div
+			ref={menuRef}
+			className="relative mb-2.5 flex flex-col gap-2 rounded-2xl border border-hairline bg-card/65 p-2.5 shadow-xs backdrop-blur-md"
+		>
 			<div className="flex items-center justify-between gap-2">
 				{/* Audio Output Endpoint Selector */}
-				<div className="relative flex-1 min-w-0" ref={menuRef}>
+				<div className="relative flex-1 min-w-0">
 					<button
 						type="button"
 						className={cn(
@@ -111,45 +114,7 @@ export function SoundControlDeck() {
 						/>
 					</button>
 
-					{/* Device Dropdown Menu */}
-					{showDeviceMenu && (
-						<div
-							className="absolute top-9 left-0 z-50 w-72 max-w-[calc(100vw-32px)] rounded-2xl border border-hairline bg-card/95 p-1.5 shadow-2xl backdrop-blur-xl animate-in fade-in-0 zoom-in-95 duration-150"
-							onClick={(e) => e.stopPropagation()}
-						>
-							<div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-text-dim">
-								Audio Output Sinks
-							</div>
-							<div className="flex flex-col gap-0.5 max-h-48 overflow-y-auto [scrollbar-width:none]">
-								{devices.length === 0 ? (
-									<div className="px-2.5 py-2 text-[11px] text-text-dim">No devices detected</div>
-								) : (
-									devices.map((device: AudioDevice) => {
-										const selected = device.isDefault;
-										return (
-											<button
-												key={device.id}
-												type="button"
-												className={cn(
-													"flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[11.5px] transition-colors cursor-pointer",
-													selected ? "bg-accent/15 text-accent font-semibold" : "text-text hover:bg-white/10",
-												)}
-												onClick={() => handleSelectDevice(device)}
-											>
-												<div className="flex items-center gap-2 truncate">
-													<span className={cn(selected ? "text-accent" : "text-text-dim")}>
-														{getDeviceIcon(device.kind, 14)}
-													</span>
-													<span className="truncate">{device.name}</span>
-												</div>
-												{selected && <CheckIcon size={13} className="text-accent flex-none" />}
-											</button>
-										);
-									})
-								)}
-							</div>
-						</div>
-					)}
+					{/* Device Selector (Inline Accordion — never overlaps the volume slider) */}
 				</div>
 
 				{/* Do Not Disturb Toggle */}
@@ -168,6 +133,47 @@ export function SoundControlDeck() {
 					<span>{dnd ? "DND On" : "DND"}</span>
 				</button>
 			</div>
+
+			{showDeviceMenu && (
+				<div
+					className="flex flex-col gap-0.5 rounded-xl border border-hairline bg-island p-1.5 shadow-inner"
+					onClick={(e) => e.stopPropagation()}
+				>
+					<div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-text-faint">
+						Audio Output Sinks
+					</div>
+					<div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto [scrollbar-width:none]" data-scroll>
+						{devices.length === 0 ? (
+							<div className="px-2 py-1.5 text-[11px] text-text-dim">No devices detected</div>
+						) : (
+							devices.map((device: AudioDevice) => {
+								const selected = device.isDefault;
+								return (
+									<button
+										key={device.id}
+										type="button"
+										className={cn(
+											"flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors cursor-pointer",
+											selected
+												? "bg-accent/15 text-accent font-semibold"
+												: "text-text-dim hover:bg-white/8 hover:text-text",
+										)}
+										onClick={() => handleSelectDevice(device)}
+									>
+										<div className="flex items-center gap-2 truncate">
+											<span className={cn(selected ? "text-accent" : "text-text-dim")}>
+												{getDeviceIcon(device.kind, 14)}
+											</span>
+											<span className="truncate">{device.name}</span>
+										</div>
+										{selected && <CheckIcon size={13} className="text-accent flex-none" />}
+									</button>
+								);
+							})
+						)}
+					</div>
+				</div>
+			)}
 
 			{/* Master Volume Slider Row */}
 			<div className="flex items-center gap-2.5 px-0.5">

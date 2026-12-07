@@ -15,7 +15,7 @@ import {
 	TextIcon,
 	XIcon,
 } from "lucide-react";
-import { type PointerEvent, type ReactNode, useRef, useState } from "react";
+import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { TextButton } from "../../../components/ui/button";
 import { providerAction } from "../../../core/bridge";
 import { cn } from "../../../core/cn";
@@ -308,6 +308,7 @@ function useItemActions(item: ClipItem) {
 	const askEnabled = useAskEnabled();
 	const [done, setDone] = useState<string | null>(null);
 	const timer = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(timer.current), []);
 	const flash = (what: string) => {
 		setDone(what);
 		window.clearTimeout(timer.current);

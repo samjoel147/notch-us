@@ -74,6 +74,9 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 		[stageWidth, left, right],
 	);
 
+	const dragCleanupRef = useRef<(() => void) | null>(null);
+	useEffect(() => () => dragCleanupRef.current?.(), []);
+
 	const offset = useTransform(() => {
 		const { min, max } = limits(liveWidth.get());
 		return moving.get() ? rubber(x.get(), min, max) : clamp(x.get(), min, max);
@@ -178,12 +181,12 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 				speed = speed * 0.6 + ((ev.clientX - lastX) / dt) * 1000 * 0.4;
 				lastX = ev.clientX;
 				lastT = now;
-				const { min, max } = limits(liveWidth.get());
-				target.set(rubber(origin + dx, min, max));
+				target.set(origin + dx);
 			};
 
 			const end = (ev: globalThis.PointerEvent) => {
 				if (ev.pointerId !== pointerId) return;
+				dragCleanupRef.current = null;
 				window.removeEventListener("pointermove", move);
 				window.removeEventListener("pointerup", end);
 				window.removeEventListener("pointercancel", end);
@@ -211,6 +214,18 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 				// The click that follows pointerup must not expand / press buttons.
 				suppressClick.current = true;
 				window.setTimeout(() => (suppressClick.current = false), 0);
+			};
+
+			dragCleanupRef.current = () => {
+				window.removeEventListener("pointermove", move);
+				window.removeEventListener("pointerup", end);
+				window.removeEventListener("pointercancel", end);
+				if (active) {
+					dragging.current = false;
+					setIsDragging(false);
+					onDragChangeRef.current?.(false);
+					command("set_dragging", { dragging: false });
+				}
 			};
 
 			window.addEventListener("pointermove", move);

@@ -75,10 +75,26 @@ pub fn area(rect: RECT) -> Option<Image> {
 
 /// Runs `draw` into a `w`×`h` memory bitmap and reads its pixels back.
 pub fn grab(w: i32, h: i32, draw: impl FnOnce(HDC) -> bool) -> Option<Image> {
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    let len = w.checked_mul(h)?.checked_mul(4)? as usize;
     unsafe {
         let screen = GetDC(None);
+        if screen.is_invalid() {
+            return None;
+        }
         let dc = CreateCompatibleDC(Some(screen));
+        if dc.is_invalid() {
+            ReleaseDC(None, screen);
+            return None;
+        }
         let bitmap = CreateCompatibleBitmap(screen, w, h);
+        if bitmap.is_invalid() {
+            let _ = DeleteDC(dc);
+            ReleaseDC(None, screen);
+            return None;
+        }
         let previous = SelectObject(dc, HGDIOBJ::from(bitmap));
         let drawn = draw(dc);
 
@@ -95,7 +111,7 @@ pub fn grab(w: i32, h: i32, draw: impl FnOnce(HDC) -> bool) -> Option<Image> {
             },
             ..Default::default()
         };
-        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        let mut bgra = vec![0u8; len];
         SelectObject(dc, previous);
         let lines = GetDIBits(
             dc,

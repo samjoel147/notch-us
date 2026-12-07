@@ -23,12 +23,9 @@ export function AgentsPanel({
 	const now = useNow(busy ? 1000 : 30_000);
 	const t = useT();
 	const asking = sessions.filter((s) => s.session.permission && s.agent.decide);
-	// Picked tab, else the agent of the busiest session.
+	// Picked tab, else default to the first agent (Antigravity).
 	const [picked, setPicked] = useState<string | null>(null);
-	const index = Math.max(
-		0,
-		agents.findIndex((a) => a.id === (picked ?? sessions[0]?.agent.id)),
-	);
+	const index = Math.max(0, picked ? agents.findIndex((a) => a.id === picked) : 0);
 	const agent = agents[index];
 	const usage = snapshots[index]?.usage;
 

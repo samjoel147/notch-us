@@ -100,11 +100,19 @@ pub fn sprite_bounds(shapes: &[PhysicalShape], pad: f32) -> (f32, f32, f32, f32)
 /// factor), dropping empty or flattened ones and keeping radii within half
 /// the shorter side.
 pub fn to_physical(shapes: &[GlassShape], scale: f64) -> Vec<PhysicalShape> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return Vec::new();
+    }
     shapes
         .iter()
         .filter(|s| {
             let [a, b, c, d, ..] = s.transform;
-            s.width >= 1.0 && s.height >= 1.0 && (a * d - b * c).abs() > 1e-3
+            s.width.is_finite()
+                && s.height.is_finite()
+                && s.width >= 1.0
+                && s.height >= 1.0
+                && s.transform.iter().all(|v| v.is_finite())
+                && (a * d - b * c).abs() > 1e-3
         })
         .map(|s| {
             let max_r = s.width.min(s.height) / 2.0;
@@ -489,7 +497,7 @@ mod imp {
             }
             // A Gaussian blur reaches about 3 deviations out.
             scene.pad.set((deviation * 3.0).ceil());
-            if let Some(last) = LAST.lock().unwrap().as_ref() {
+            if let Some(last) = LAST.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                 let _ = unsafe { set_outline(scene, &last.shapes) };
             }
         });
@@ -659,7 +667,7 @@ mod imp {
     }
 
     fn hide(glass: HWND) {
-        if LAST.lock().unwrap().take().is_some() {
+        if LAST.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
             unsafe {
                 let _ = ShowWindow(glass, SW_HIDE);
             }
@@ -688,7 +696,7 @@ mod imp {
             shapes,
         };
 
-        let mut last = LAST.lock().unwrap();
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
         if last.as_ref() == Some(&next) {
             return;
         }
@@ -702,8 +710,11 @@ mod imp {
             return;
         }
         unsafe {
-            // The window owns the region from here on.
-            SetWindowRgn(glass, Some(hit_region(&next.shapes)), false);
+            // The window owns the region on success; delete it if SetWindowRgn fails (0).
+            let rgn = hit_region(&next.shapes);
+            if SetWindowRgn(glass, Some(rgn), false) == 0 {
+                let _ = DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ::from(rgn));
+            }
             // Same rect as the island window, which rarely moves: the outline
             // changes, the window doesn't, so the two can't drift apart.
             if last.as_ref().is_none_or(|l| l.rect != next.rect) {
@@ -727,7 +738,7 @@ mod imp {
         let Some(glass) = glass() else {
             return;
         };
-        if LAST.lock().unwrap().is_none() {
+        if LAST.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             return;
         }
         let flags: SET_WINDOW_POS_FLAGS =

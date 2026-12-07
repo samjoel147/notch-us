@@ -252,11 +252,13 @@ impl Spotify {
     }
 
     fn access_token(&self) -> Result<String, String> {
-        let mut access = self.access.lock().unwrap();
-        if let Some((token, expires_at)) = access.as_ref()
-            && *expires_at > now_ms() + 60_000
         {
-            return Ok(token.clone());
+            let access = self.access.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((token, expires_at)) = access.as_ref()
+                && *expires_at > now_ms() + 60_000
+            {
+                return Ok(token.clone());
+            }
         }
         let client = credentials::read(CLIENT_TARGET).ok_or("noClient")?;
         let refresh = credentials::read(TOKEN_TARGET).ok_or("unauthorized")?;
@@ -270,7 +272,7 @@ impl Spotify {
             credentials::write(TOKEN_TARGET, next)?;
         }
         let token = v["access_token"].as_str().ok_or("http")?.to_string();
-        *access = Some((
+        *self.access.lock().unwrap_or_else(|e| e.into_inner()) = Some((
             token.clone(),
             now_ms() + v["expires_in"].as_u64().unwrap_or(3600) * 1000,
         ));

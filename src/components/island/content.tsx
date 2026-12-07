@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefCallback } from "react";
 import type { Appearance } from "../../core/appearance";
 import { cn } from "../../core/cn";
 import { type IslandController, LAUNCHER } from "../../core/useIslandController";
@@ -11,7 +11,12 @@ import { Tabs } from "./Tabs";
  * What fills the island in its current mode. `key` changes whenever the
  * content does, so the swap animates.
  */
-export function islandContent(ctl: IslandController, look: Appearance, v: Variant): { key: string; node: ReactNode } {
+export function islandContent(
+	ctl: IslandController,
+	look: Appearance,
+	v: Variant,
+	measureRef?: RefCallback<HTMLDivElement>,
+): { key: string; node: ReactNode } {
 	const { mode, primary, focused } = ctl;
 	const windows = look.style === "windows";
 
@@ -46,7 +51,7 @@ export function islandContent(ctl: IslandController, look: Appearance, v: Varian
 			node: (
 				<div className={cn("flex h-full flex-col px-5 pt-4.5 pb-4.5", v.tabsAtBottom && "pb-2")}>
 					{!v.tabsAtBottom && tabs}
-					<div className="min-h-0 flex-1">
+					<div ref={measureRef} className="min-h-0 flex-1">
 						{ctl.launcher ? <Launcher entries={ctl.entries} onSelect={ctl.setTab} /> : focused?.view.expanded}
 					</div>
 					{v.tabsAtBottom && tabs}

@@ -22,9 +22,7 @@ export function RhythmAura() {
 	const theme = useMusicTheme();
 
 	const isPlaying = !!music?.playing && !!music.title;
-	if (!ambientEnabled || glowSetting === "off" || !isPlaying) {
-		return null;
-	}
+	const showAura = ambientEnabled && glowSetting !== "off" && isPlaying;
 
 	const session = normalizeMediaSession(music, 0);
 	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
@@ -51,33 +49,35 @@ export function RhythmAura() {
 
 	return (
 		<AnimatePresence>
-			<motion.div
-				key={`rhythm-aura-${music.title}`}
-				className="pointer-events-none absolute -inset-3 -z-20 rounded-[inherit] will-change-transform"
-				style={{
-					background: `radial-gradient(circle at 50% 40%, ${glowColor} 0%, transparent 72%)`,
-					filter: "blur(32px)",
-				}}
-				initial={{ opacity: 0, scale: 0.95 }}
-				animate={
-					prefersReducedMotion
-						? { opacity: baseOpacity, scale: 1 }
-						: {
-								opacity: [baseOpacity * 0.8, baseOpacity * 1.2, baseOpacity * 0.8],
-								scale: [1, 1.04, 1],
-							}
-				}
-				exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.3 } }}
-				transition={
-					prefersReducedMotion
-						? { duration: 0.3 }
-						: {
-								repeat: Number.POSITIVE_INFINITY,
-								duration: 2.8,
-								ease: "easeInOut",
-							}
-				}
-			/>
+			{showAura && (
+				<motion.div
+					key={`rhythm-aura-${music.title}`}
+					className="pointer-events-none absolute -inset-3 -z-20 rounded-[inherit] will-change-transform"
+					style={{
+						background: `radial-gradient(circle at 50% 40%, ${glowColor} 0%, transparent 72%)`,
+						filter: "blur(32px)",
+					}}
+					initial={{ opacity: 0, scale: 0.95 }}
+					animate={
+						prefersReducedMotion
+							? { opacity: baseOpacity, scale: 1 }
+							: {
+									opacity: [baseOpacity * 0.8, baseOpacity * 1.2, baseOpacity * 0.8],
+									scale: [1, 1.04, 1],
+								}
+					}
+					exit={{ opacity: 0, scale: 0.95, transition: { duration: 0.3 } }}
+					transition={
+						prefersReducedMotion
+							? { duration: 0.3 }
+							: {
+									repeat: Number.POSITIVE_INFINITY,
+									duration: 2.8,
+									ease: "easeInOut",
+								}
+					}
+				/>
+			)}
 		</AnimatePresence>
 	);
 }

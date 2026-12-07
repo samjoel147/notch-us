@@ -28,11 +28,11 @@ const tabs = tv({
 		/** Windows Island: floating frosted glass capsule dock. */
 		iconsOnly: {
 			true: {
-				tab: "size-7.5 justify-center rounded-full p-0 text-text-dim transition-all duration-200 hover:text-text hover:scale-108 active:scale-95",
-				pill: "rounded-full bg-white dark:bg-white/15 shadow-[0_2px_8px_rgba(0,0,0,0.1),0_0_0_1.5px_var(--tab-accent)] dark:shadow-[0_4px_12px_rgba(0,0,0,0.4),0_0_0_1.5px_var(--tab-accent)] backdrop-blur-xs",
-				dot: "absolute -top-0.5 -right-0.5 size-1.75 rounded-full bg-ok shadow-[0_0_0_1.5px_var(--island,#000)] animate-pulse",
+				tab: "size-7 justify-center rounded-full p-0 text-text-dim transition-all duration-200 hover:bg-white/[0.08] hover:text-text active:scale-92",
+				pill: "rounded-full bg-white/90 dark:bg-white/[0.16] shadow-[0_2px_8px_rgba(0,0,0,0.18),inset_0_1px_0_rgba(255,255,255,0.28)] backdrop-blur-md",
+				dot: "absolute bottom-0.5 left-1/2 -translate-x-1/2 size-1 rounded-full bg-ok shadow-[0_0_4px_var(--ok)]",
 				capsule:
-					"mx-auto flex items-center gap-1 rounded-full border border-black/[0.05] bg-black/[0.035] px-2 py-0.5 shadow-[0_2px_8px_rgba(0,0,0,0.03),inset_0_1px_1px_rgba(255,255,255,0.7)] backdrop-blur-md dark:border-white/[0.08] dark:bg-white/[0.06] dark:shadow-[0_4px_14px_rgba(0,0,0,0.25),inset_0_1px_1px_rgba(255,255,255,0.08)]",
+					"mx-auto flex items-center gap-1 rounded-full border border-black/[0.06] bg-black/[0.05] p-1 shadow-[0_4px_14px_rgba(0,0,0,0.06),inset_0_1px_0_rgba(255,255,255,0.65)] backdrop-blur-xl dark:border-white/[0.1] dark:bg-black/45 dark:shadow-[0_8px_24px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.1)]",
 			},
 		},
 		bottom: {
@@ -40,8 +40,8 @@ const tabs = tv({
 		},
 	},
 	compoundVariants: [
-		{ iconsOnly: true, active: true, class: { tab: "text-[var(--tab-accent)] font-bold shadow-xs scale-105" } },
-		{ iconsOnly: true, launcher: true, class: { tab: "w-7.5 [--tab-accent:var(--text)]" } },
+		{ iconsOnly: true, active: true, class: { tab: "text-text font-semibold" } },
+		{ iconsOnly: true, launcher: true, class: { tab: "w-7 [--tab-accent:var(--text)]" } },
 	],
 });
 

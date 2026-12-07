@@ -76,16 +76,25 @@ pub fn run() {
         )
         .setup(|app| {
             let handle = app.handle().clone();
-            app.manage(settings::Settings::load(&handle));
-            app.manage(plugins::Plugins::load(&handle));
-
+            let settings = settings::Settings::load(&handle);
             let hub = Arc::new(Hub::new(handle.clone()));
             let providers = providers::registry();
             for provider in &providers {
+                if settings
+                    .get(&format!("module.{}.enabled", provider.id()))
+                    .and_then(|v| v.as_bool())
+                    == Some(false)
+                {
+                    provider.set_enabled(false);
+                }
+            }
+            app.manage(settings);
+            app.manage(plugins::Plugins::load(&handle));
+            app.manage(hub.clone());
+            app.manage(Providers(providers.clone()));
+            for provider in &providers {
                 provider.clone().start(hub.clone());
             }
-            app.manage(hub);
-            app.manage(Providers(providers));
 
             if let Some(win) = app.get_webview_window(window::ISLAND_LABEL) {
                 window::make_overlay(&win);

@@ -45,7 +45,7 @@ export function resolveThemeTokens(
 		border: contrast.surfaceBorder,
 		borderHighlight: theme.isLight ? "rgba(255, 255, 255, 0.9)" : "rgba(255, 255, 255, 0.25)",
 		accent: effectiveAccent,
-		accentSoft: `${effectiveAccent}33`,
+		accentSoft: `color-mix(in srgb, ${effectiveAccent} 20%, transparent)`,
 		artworkGlow: provider.brandColor,
 		ambientGlow: `radial-gradient(ellipse at 20% 50%, ${provider.glowColor} 0%, ${palette.glow} 45%, transparent 75%)`,
 		controlSurface: contrast.controlBackground,

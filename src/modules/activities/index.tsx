@@ -71,15 +71,18 @@ export const activitiesModule: IslandModule = {
 			if (owner) return readSetting(settings, moduleEnabled({ id: owner, title: "activities.title" }));
 
 			// Granular 12 pop notification alert controls
-			if (a.id.includes("caps") && !readSetting(settings, activitySettings.capsLock)) return false;
-			if (a.id.includes("num") && !readSetting(settings, activitySettings.numLock)) return false;
+			if (a.source === "keyboard") {
+				if (a.id.includes("caps")) return readSetting(settings, activitySettings.capsLock);
+				if (a.id.includes("num")) return readSetting(settings, activitySettings.numLock);
+				return true;
+			}
 			if (a.id.includes("power_saver") && !readSetting(settings, activitySettings.powerSaver)) return false;
-			if (a.id.includes("charging") && !readSetting(settings, activitySettings.charging)) return false;
-			if (
-				(a.id.includes("battery.low") || a.title?.toLowerCase().includes("low battery")) &&
-				!readSetting(settings, activitySettings.lowBattery)
-			)
-				return false;
+			if (a.source === "battery") {
+				if (a.priority >= 80 || a.id.includes("battery.low")) {
+					return readSetting(settings, activitySettings.lowBattery);
+				}
+				return readSetting(settings, activitySettings.charging);
+			}
 			if (a.source === "volume" && !readSetting(settings, activitySettings.volume)) return false;
 			if (a.source === "brightness" && !readSetting(settings, activitySettings.brightness)) return false;
 			if (a.source === "network" && !readSetting(settings, activitySettings.wifi)) return false;

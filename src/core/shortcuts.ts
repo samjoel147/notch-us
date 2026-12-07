@@ -24,7 +24,7 @@ export type ShortcutsState = Partial<Record<string, ShortcutStatus>>;
 const BUILTIN_SHORTCUTS: Record<string, SettingDef<string | null> & { fallback: string }> = {
 	ask: { key: "shortcut.ask", label: "shortcuts.ask", default: null, fallback: "Ctrl+Alt+Space" },
 	find: { key: "shortcut.find", label: "shortcuts.find", default: null, fallback: "Ctrl+Alt+F" },
-	mute: { key: "shortcut.mute", label: "shortcuts.mute", default: null, fallback: "Alt+M" },
+	mute: { key: "shortcut.mute", label: "shortcuts.mute", default: null, fallback: "Ctrl+M" },
 };
 
 export function shortcutSetting(id: ShortcutId): SettingDef<string | null> & { fallback: string } {
@@ -59,6 +59,7 @@ export function shortcutStateIds(values: Record<string, unknown>): string[] {
 	return [
 		"ask",
 		"find",
+		"mute",
 		...Object.keys(values)
 			.filter((key) => key.startsWith("shortcut.module."))
 			.map((key) => `module:${key.slice(16)}`),

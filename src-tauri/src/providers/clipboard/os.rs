@@ -100,19 +100,28 @@ impl Drop for Open {
     }
 }
 
-/// Bytes of a clipboard format (clipboard must be open).
-fn bytes(format: u32) -> Option<Vec<u8>> {
+/// Bytes of a clipboard format (clipboard must be open), capped at `max_bytes`.
+fn bytes_capped(format: u32, max_bytes: usize) -> Option<Vec<u8>> {
     unsafe {
         let handle = GetClipboardData(format).ok()?;
         let global = HGLOBAL(handle.0);
+        let size = GlobalSize(global);
+        if size == 0 || size > max_bytes {
+            return None;
+        }
         let ptr = GlobalLock(global) as *const u8;
         if ptr.is_null() {
             return None;
         }
-        let data = std::slice::from_raw_parts(ptr, GlobalSize(global)).to_vec();
+        let data = std::slice::from_raw_parts(ptr, size).to_vec();
         let _ = GlobalUnlock(global);
         Some(data)
     }
+}
+
+/// Bytes of a clipboard format (clipboard must be open).
+fn bytes(format: u32) -> Option<Vec<u8>> {
+    bytes_capped(format, usize::MAX)
 }
 
 /// What's on the clipboard now, or `None` for nothing to keep (empty, a
@@ -140,7 +149,7 @@ pub fn read() -> Result<Option<Copied>, String> {
     }
 
     let text = || {
-        let data = bytes(CF_UNICODETEXT.0 as u32)?;
+        let data = bytes_capped(CF_UNICODETEXT.0 as u32, (MAX_TEXT_CHARS + 1) * 4)?;
         let wide: Vec<u16> = data
             .as_chunks::<2>()
             .0

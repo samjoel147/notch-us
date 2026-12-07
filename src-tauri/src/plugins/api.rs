@@ -56,7 +56,7 @@ pub fn plugin_storage(
         return Err("unknown plugin".into());
     }
     let path = plugins.data_path(&plugin);
-    let _lock = STORAGE.lock().unwrap();
+    let _lock = STORAGE.lock().unwrap_or_else(|e| e.into_inner());
     let mut data: Map<String, Value> = std::fs::read_to_string(&path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())

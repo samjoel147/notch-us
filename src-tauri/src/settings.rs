@@ -37,11 +37,15 @@ impl Settings {
 
     /// Current raw value of a setting (`None` = never set, use the default).
     pub fn get(&self, key: &str) -> Option<Value> {
-        self.data.lock().unwrap().get(key).cloned()
+        self.data
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned()
     }
 
     pub fn snapshot(&self) -> Map<String, Value> {
-        self.data.lock().unwrap().clone()
+        self.data.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn save(&self, data: &Map<String, Value>) {
@@ -49,14 +53,20 @@ impl Settings {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Ok(text) = serde_json::to_string_pretty(data) {
-            let _ = std::fs::write(&self.path, text);
+            let tmp = self.path.with_extension("json.tmp");
+            if std::fs::write(&tmp, &text).is_ok()
+                && std::fs::rename(&tmp, &self.path).is_err()
+            {
+                let _ = std::fs::write(&self.path, text);
+                let _ = std::fs::remove_file(&tmp);
+            }
         }
     }
 }
 
 #[tauri::command]
 pub fn get_settings(settings: State<Settings>) -> Map<String, Value> {
-    settings.data.lock().unwrap().clone()
+    settings.data.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[tauri::command]
@@ -68,12 +78,13 @@ pub fn set_setting(app: AppHandle, key: String, value: Value) {
 pub fn set(app: &AppHandle, key: &str, value: Value) {
     let settings = app.state::<Settings>();
     let snapshot = {
-        let mut data = settings.data.lock().unwrap();
-        data.insert(key.to_string(), value);
+        let mut data = settings.data.lock().unwrap_or_else(|e| e.into_inner());
+        data.insert(key.to_string(), value.clone());
         settings.save(&data);
         data.clone()
     };
     let _ = app.emit(CHANGED_EVENT, snapshot);
+    crate::providers::sync_setting(app, key, &value);
     if key == crate::tray::HIDDEN_KEY {
         crate::tray::sync_hidden(app);
         crate::memory::sync_island(app);
@@ -88,16 +99,27 @@ pub fn open_settings(app: AppHandle) -> Result<(), String> {
 const SIZE: (f64, f64) = (860.0, 620.0);
 
 pub fn open(app: &AppHandle) -> tauri::Result<()> {
+    static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if let Some(win) = app.get_webview_window(SETTINGS_LABEL) {
         win.unminimize()?;
         win.show()?;
         return win.set_focus();
+    }
+    if OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
     }
     // Callers are sync commands / tray / single-instance handlers on the main
     // thread, where building a webview deadlocks on Windows (WebView2 needs the
     // event loop). Build from another thread instead.
     let app = app.clone();
     std::thread::spawn(move || {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _guard = Guard;
         if let Err(e) = create(&app) {
             eprintln!("settings window: {e}");
         }
@@ -120,7 +142,7 @@ fn create(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-const REPO_URL: &str = "https://github.com/HeyyCzer/windows-island";
+const REPO_URL: &str = "https://github.com/samjoel147/notch-us";
 
 /// Open the GitHub repo in the default browser (About page).
 #[tauri::command]
@@ -131,10 +153,11 @@ pub fn open_repo() {
 /// Open a web page in the default browser (island links, e.g. usage pages).
 #[tauri::command]
 pub fn open_external(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") {
+    let parsed = url::Url::parse(&url).map_err(|_| "invalid url".to_string())?;
+    if parsed.scheme() != "https" || url.chars().any(|c| c.is_control()) {
         return Err("only https links".into());
     }
-    open_url(&url);
+    open_url(parsed.as_str());
     Ok(())
 }
 

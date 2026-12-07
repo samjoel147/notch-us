@@ -181,6 +181,7 @@ impl Index {
 
 impl Listing {
     fn normalize(&mut self, base: &Url) -> Result<(), String> {
+        super::manifest::check_plugin_id(&self.id)?;
         Version::parse(&self.version).ok_or("bad version")?;
         parse_sdk(&self.sdk).ok_or("bad sdk")?;
         if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {

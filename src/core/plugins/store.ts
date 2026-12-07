@@ -94,11 +94,12 @@ export function pluginOrigin(): string {
 /** URL of a file in a plugin's package. */
 export function pluginUrl(pluginId: string, path: string): string {
 	const safe = path
+		.replace(/\\/g, "/")
 		.split("/")
 		.filter((p) => p && p !== "." && p !== "..")
 		.map(encodeURIComponent)
 		.join("/");
-	return `${pluginOrigin()}/${pluginId}/${safe}`;
+	return `${pluginOrigin()}/${encodeURIComponent(pluginId)}/${safe}`;
 }
 
 /** A plugin that loaded and is switched on. */

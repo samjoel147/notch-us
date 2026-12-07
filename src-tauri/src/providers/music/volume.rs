@@ -320,11 +320,12 @@ pub fn set_default_device(device_id: &str) -> Result<()> {
             CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL);
         if let Ok(policy) = res1 {
             for role in roles {
-                let _ = (policy.vtable().SetDefaultEndpoint)(
+                (policy.vtable().SetDefaultEndpoint)(
                     windows::core::Interface::as_raw(&policy),
                     pcwstr,
                     role,
-                );
+                )
+                .ok()?;
             }
             return Ok(());
         }
@@ -333,11 +334,12 @@ pub fn set_default_device(device_id: &str) -> Result<()> {
             CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL);
         if let Ok(policy) = res2 {
             for role in roles {
-                let _ = (policy.vtable().SetDefaultEndpoint)(
+                (policy.vtable().SetDefaultEndpoint)(
                     windows::core::Interface::as_raw(&policy),
                     pcwstr,
                     role,
-                );
+                )
+                .ok()?;
             }
             return Ok(());
         }
@@ -347,11 +349,12 @@ pub fn set_default_device(device_id: &str) -> Result<()> {
                 .or_else(|_| CoCreateInstance(&CLSID_POLICY_CONFIG_VISTA_CLIENT, None, CLSCTX_ALL));
         if let Ok(policy) = res_v {
             for role in roles {
-                let _ = (policy.vtable().SetDefaultEndpoint)(
+                (policy.vtable().SetDefaultEndpoint)(
                     windows::core::Interface::as_raw(&policy),
                     pcwstr,
                     role,
-                );
+                )
+                .ok()?;
             }
             return Ok(());
         }
@@ -577,7 +580,11 @@ fn app_sessions(app_id: &str) -> Vec<(ISimpleAudioVolume, PathBuf)> {
                     continue;
                 };
                 let stem = process::exe_stem(&path);
-                if stem.len() < 3 || !app_id.contains(&stem) {
+                let matched = stem.len() >= 3
+                    && (app_id.contains(&stem)
+                        || (stem == "firefox" && app_id.contains("308046b0af4a39cb"))
+                        || (stem == "microsoft.media.player" && app_id.contains("zunemusic")));
+                if !matched {
                     continue;
                 }
                 if let Ok(volume) = session.cast::<ISimpleAudioVolume>() {

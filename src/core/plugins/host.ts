@@ -299,7 +299,12 @@ export function registerFrame(
 	module: string | null = null,
 ): () => void {
 	start();
-	frames.set(win, { win, plugin, context, module, providers: new Map(), ready: false });
+	const existing = frames.get(win);
+	if (existing && existing.plugin.id === plugin.id && existing.context === context && existing.module === module) {
+		existing.plugin = plugin;
+	} else {
+		frames.set(win, { win, plugin, context, module, providers: new Map(), ready: false });
+	}
 	return () => {
 		frames.delete(win);
 	};
@@ -378,7 +383,7 @@ function onMessage(e: MessageEvent) {
 		init(frame);
 		return;
 	}
-	if (msg.type !== "call" || typeof msg.id !== "number" || typeof msg.method !== "string") return;
+	if (!frame.ready || msg.type !== "call" || typeof msg.id !== "number" || typeof msg.method !== "string") return;
 	// A background waiting on an answer (a fetch…) isn't idle.
 	const busy = frame.context === "background" ? awake.get(frame.plugin.id) : undefined;
 	if (busy) {
@@ -387,14 +392,25 @@ function onMessage(e: MessageEvent) {
 	}
 	handle(frame, msg.method, msg.params ?? {})
 		.then(
-			(value) => post(frame, { type: "result", id: msg.id, ok: true, value: value ?? null }),
-			(error) =>
-				post(frame, {
-					type: "result",
-					id: msg.id,
-					ok: false,
-					error: error instanceof Error ? error.message : String(error),
-				}),
+			(value) => {
+				try {
+					post(frame, { type: "result", id: msg.id, ok: true, value: value ?? null });
+				} catch {
+					// Frame detached while call was in flight.
+				}
+			},
+			(error) => {
+				try {
+					post(frame, {
+						type: "result",
+						id: msg.id,
+						ok: false,
+						error: error instanceof Error ? error.message : String(error),
+					});
+				} catch {
+					// Frame detached while call was in flight.
+				}
+			},
 		)
 		.finally(() => {
 			if (!busy) return;
@@ -403,13 +419,19 @@ function onMessage(e: MessageEvent) {
 		});
 }
 
+function resolveThemeFromSettings(values: Values): { theme: string; isLight: boolean } {
+	const raw = typeof values["appearance.theme"] === "string" ? values["appearance.theme"] : "dark";
+	const theme = raw === "auto" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : raw;
+	const isLight = theme === "light" || theme === "glass-light";
+	return { theme, isLight };
+}
+
 function onSettings() {
 	const values = getSettings();
 	const locale = currentLocale(values);
 	const localeChanged = locale !== sentLocale;
 	sentLocale = locale;
-	const theme = document.documentElement.dataset.theme ?? "dark";
-	const isLight = document.documentElement.dataset.light === "true";
+	const { theme, isLight } = resolveThemeFromSettings(values);
 	const themeKey = `${theme}|${isLight}`;
 	const themeChanged = themeKey !== sentTheme;
 	sentTheme = themeKey;

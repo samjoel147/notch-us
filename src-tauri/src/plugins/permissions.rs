@@ -70,6 +70,9 @@ fn valid_host_pattern(pattern: &str) -> bool {
         return false;
     }
     let host = host.strip_prefix("*.").unwrap_or(host);
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return false;
+    }
     host.contains('.')
         && host.len() <= 253
         && host.split('.').all(|label| {

@@ -36,7 +36,7 @@ impl Hub {
     pub fn publish(&self, id: &str, data: impl Serialize) {
         let value = serde_json::to_value(data).unwrap_or(Value::Null);
         {
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.get(id) == Some(&value) {
                 return;
             }
@@ -56,6 +56,6 @@ impl Hub {
     }
 
     pub fn snapshot(&self) -> HashMap<String, Value> {
-        self.state.lock().unwrap().clone()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }

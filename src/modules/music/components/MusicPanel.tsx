@@ -1,9 +1,10 @@
-import { MusicIcon, QuoteIcon } from "lucide-react";
-import { type MouseEvent, useEffect, useState } from "react";
+import { Disc3Icon, MusicIcon, QuoteIcon, SparklesIcon } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { Marquee } from "../../../components/Marquee";
 import { cn } from "../../../core/cn";
 import { useT } from "../../../core/i18n";
-import { useSetting } from "../../../core/settings";
+import { setSetting, useSetting } from "../../../core/settings";
 import { normalizeMediaSession } from "../core/MediaSessionNormalizer";
 import { selectActiveSession } from "../core/SessionPriorityEngine";
 import { useLyrics } from "../hooks/useLyrics";
@@ -14,12 +15,22 @@ import { musicSettings } from "../settings";
 import { MusicThemeProvider, useMusicAtmosphere, useMusicTheme } from "../themes/theme.provider";
 import { type ArtworkPalette, extractArtworkPalette } from "../visuals/ArtworkPaletteEngine";
 import { FluidMeshCanvas } from "../visuals/FluidMeshCanvas";
+import { type AmbientSceneId, useSonoraEngine } from "../visuals/SonoraEngine";
 import { Artwork } from "./Artwork";
+import { FingerprintVisualizer } from "./FingerprintVisualizer";
 import { MusicControls } from "./MusicControls";
 import { MusicProgress } from "./MusicProgress";
-import { MusicVisualizer } from "./MusicVisualizer";
+import { SonoraLyricsStage } from "./SonoraLyricsStage";
 import { VolumeSlider, VolumeSliders } from "./VolumeSliders";
 import { useMirrorVideo, YouTubeMirror } from "./YouTubeMirror";
+
+const SCENES: { id: AmbientSceneId; label: string }[] = [
+	{ id: "aurora", label: "Aurora" },
+	{ id: "nebula", label: "Nebula" },
+	{ id: "ocean", label: "Ocean" },
+	{ id: "pulse", label: "Pulse" },
+	{ id: "minimal", label: "Minimal" },
+];
 
 export type MusicExperienceMode = "minimal" | "immersive" | "compact";
 
@@ -49,8 +60,8 @@ export function MusicPanel({
 		muted: fallbackAccent,
 		secondary: fallbackAccent,
 		complementary: fallbackAccent,
-		backgroundCompatible: `${fallbackAccent}18`,
-		glow: `${fallbackAccent}55`,
+		backgroundCompatible: `color-mix(in srgb, ${fallbackAccent} 10%, transparent)`,
+		glow: `color-mix(in srgb, ${fallbackAccent} 35%, transparent)`,
 		luminance: 0.5,
 		saturation: 0.5,
 		isDark: false,
@@ -109,10 +120,15 @@ function MusicPanelContent({
 	const pinned = usePipOpen();
 	const videoEnabled = useSetting(musicSettings.video);
 	const glowSetting = useSetting(musicSettings.glowIntensity) || "vibrant";
+	const ambientScene = (useSetting(musicSettings.ambientScene) || "aurora") as AmbientSceneId;
 	const mirror = useMirrorVideo(music?.youtubeId);
 	const video = videoEnabled && !pinned ? mirror : null;
 	const [showLyrics, setShowLyrics] = useState(false);
-	const { currentLine, hasLyrics } = useLyrics(music, session?.playback.position ?? 0);
+	const [vinylMode, setVinylMode] = useState(false);
+	const rootRef = useRef<HTMLDivElement>(null);
+	const isPlaying = session?.playback.status === "playing";
+	const { subscribeFrame } = useSonoraEngine(Boolean(isPlaying), rootRef);
+	const { activeIndex, lines, hasLyrics } = useLyrics(music, session?.playback.position ?? 0);
 
 	const glowOpacity =
 		glowSetting === "off"
@@ -201,6 +217,7 @@ function MusicPanelContent({
 
 	return (
 		<div
+			ref={rootRef}
 			className="notch-music-player"
 			style={
 				{
@@ -218,13 +235,15 @@ function MusicPanelContent({
 		>
 			<div className="notch-music-player__container">
 				{/* ================= 4-LAYER ATMOSPHERE ENGINE COMPOSITION ================= */}
-				{/* LAYER 2: Living Fluid Mesh Canvas — Full-Surface Dual-Tone Dynamic Splash */}
+				{/* LAYER 2: Living Album Universe — Scene-Reactive Atmospheric Canvas */}
 				{glowOpacity > 0 && (
 					<FluidMeshCanvas
 						primaryColor={atmosphere.primaryColor}
 						secondaryColor={atmosphere.secondaryColor}
 						meshBackground="var(--music-fluid-mesh)"
 						opacity={glowOpacity}
+						scene={ambientScene}
+						subscribeFrame={subscribeFrame}
 					/>
 				)}
 
@@ -289,8 +308,11 @@ function MusicPanelContent({
 							src={session.metadata.artwork}
 							size={92}
 							radius={16}
-							trackKey={session.metadata.title}
+							trackKey={`${session.metadata.title}|${session.metadata.artist}`}
 							glow={theme.accentPrimary}
+							vinyl={vinylMode}
+							playing={isPlaying}
+							reactive={ambientScene !== "minimal"}
 						/>
 
 						{pinned && (
@@ -312,55 +334,92 @@ function MusicPanelContent({
 				<div className="notch-music-player__content">
 					{/* Row 1: Track Details + Service Badge + Visualizer */}
 					<div className="notch-music-player__header">
-						{/* Track Title and Artist */}
+						{/* Track Title, Artist & Interactive Lyrics Stage */}
 						<div className="notch-music-player__metadata">
-							<button
-								type="button"
-								className="relative block w-full min-w-0 text-left transition-opacity duration-200 hover:opacity-85"
-								title={session.source.applicationName}
-								onClick={openPlayer}
-							>
-								<Marquee
-									text={session.metadata.title}
-									className="text-[17px]/[1.3] font-[650] tracking-[-0.018em] text-text transition-colors duration-200"
-								/>
-							</button>
-							{showLyrics && currentLine ? (
-								<Marquee
-									key={currentLine}
-									text={`♪ ${currentLine}`}
-									className="text-[12px]/[1.25] font-semibold text-accent transition-colors duration-200 mt-0.5"
-								/>
-							) : subtitle ? (
-								<Marquee
-									text={subtitle}
-									className="text-[12.5px]/[1.25] font-medium text-text-dim transition-colors duration-200 mt-0.5"
-								/>
-							) : null}
+							{showLyrics && hasLyrics ? (
+								<SonoraLyricsStage lines={lines} activeIndex={activeIndex} canSeek={session.capabilities.canSeek} />
+							) : (
+								<AnimatePresence mode="popLayout" initial={false}>
+									<motion.div
+										key={`${session.metadata.title}|${session.metadata.artist}`}
+										initial={{ opacity: 0, y: 6, filter: "blur(4px)" }}
+										animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+										exit={{ opacity: 0, y: -6, filter: "blur(4px)" }}
+										transition={{ duration: 0.28, ease: [0.2, 0.9, 0.3, 1] }}
+										className="min-w-0"
+									>
+										<button
+											type="button"
+											className="relative block w-full min-w-0 text-left transition-opacity duration-200 hover:opacity-85"
+											title={session.source.applicationName}
+											onClick={openPlayer}
+										>
+											<Marquee
+												text={session.metadata.title}
+												className="text-[17px]/[1.3] font-[650] tracking-[-0.018em] text-text transition-colors duration-200"
+											/>
+										</button>
+										{subtitle ? (
+											<Marquee
+												text={subtitle}
+												className="text-[12.5px]/[1.25] font-medium text-text-dim transition-colors duration-200 mt-0.5"
+											/>
+										) : null}
+									</motion.div>
+								</AnimatePresence>
+							)}
 						</div>
 
-						{/* Service Indicator Badge & Visualizer (side-by-side, precision aligned) */}
-						<div className="flex flex-none items-center gap-2">
+						{/* Service Indicator Badge, Fingerprint & Scene Controls */}
+						<div className="flex flex-none items-center gap-1.5">
 							{hasLyrics && (
 								<button
 									type="button"
 									className={cn(
-										"grid size-6.5 place-items-center rounded-full text-text-dim hover:text-text hover:bg-card active:scale-95 transition-all",
+										"grid size-6.5 place-items-center rounded-full text-text-dim hover:text-text hover:bg-card active:scale-95 transition-all cursor-pointer",
 										showLyrics && "text-accent bg-accent/15",
 									)}
-									title={showLyrics ? "Show track metadata" : "Peek synchronized lyrics"}
+									title={showLyrics ? "Show track metadata" : "Interactive Lyrics Stage"}
 									onClick={() => setShowLyrics((v) => !v)}
 								>
 									<QuoteIcon size={12} />
 								</button>
 							)}
 
+							{!video && (
+								<button
+									type="button"
+									className={cn(
+										"grid size-6.5 place-items-center rounded-full text-text-dim hover:text-text hover:bg-card active:scale-95 transition-all cursor-pointer",
+										vinylMode && "text-accent bg-accent/15",
+									)}
+									title={vinylMode ? "Square artwork" : "Vinyl disc mode"}
+									onClick={() => setVinylMode((v) => !v)}
+								>
+									<Disc3Icon size={12} />
+								</button>
+							)}
+
+							<button
+								type="button"
+								className="grid size-6.5 place-items-center rounded-full bg-card/80 border border-hairline text-accent hover:border-accent/50 active:scale-95 transition-all cursor-pointer"
+								title={`Sonora Scene: ${SCENES.find((s) => s.id === ambientScene)?.label ?? "Aurora"} (click to switch)`}
+								onClick={() => {
+									const idx = SCENES.findIndex((s) => s.id === ambientScene);
+									const next = SCENES[(idx + 1) % SCENES.length];
+									setSetting(musicSettings.ambientScene, next.id);
+								}}
+							>
+								<SparklesIcon size={11} />
+							</button>
+
 							{showVisualizer && (
-								<MusicVisualizer
-									playing={session.playback.status === "playing"}
-									color={theme.accentPrimary}
+								<FingerprintVisualizer
+									primaryColor={atmosphere.primaryColor}
+									secondaryColor={atmosphere.secondaryColor}
+									subscribeFrame={subscribeFrame}
+									width={36}
 									height={16}
-									barWidth={2.5}
 									className="flex-none"
 								/>
 							)}
@@ -381,7 +440,7 @@ function MusicPanelContent({
 								) : (
 									provider.renderIcon({ size: 12 })
 								)}
-								<span className="truncate max-w-24 sm:max-w-28 font-medium">{provider.displayName}</span>
+								<span className="truncate max-w-20 font-medium">{provider.displayName}</span>
 							</button>
 						</div>
 					</div>

@@ -150,7 +150,13 @@ impl Loaded {
         }
         if self.info.dev_path.is_some() {
             super::manifest::check_path(name)?;
-            return std::fs::read(package::file_path(&self.dir, name)).map_err(|e| e.to_string());
+            let root = std::fs::canonicalize(&self.dir).map_err(|e| e.to_string())?;
+            let path = std::fs::canonicalize(package::file_path(&self.dir, name))
+                .map_err(|e| e.to_string())?;
+            if !path.starts_with(&root) {
+                return Err("path escapes plugin directory".into());
+            }
+            return std::fs::read(path).map_err(|e| e.to_string());
         }
         let hash = self.info.files.get(name).ok_or("not in the package")?;
         package::read_verified(&self.dir, name, hash)

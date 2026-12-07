@@ -94,23 +94,27 @@ fn set_file_drag(win: &WebviewWindow, on: bool) {
     };
 
     FILE_DRAG.store(on, Ordering::Relaxed);
-    if on {
-        // WebView2 may have made new windows since the last drag: hook them too.
-        let w = win.clone();
-        let _ = win.run_on_main_thread(move || crate::file_drop::hook(w.app_handle(), &w));
-    }
-    let Ok(hwnd) = win.hwnd() else {
-        return;
-    };
-    // The subclass puts `WS_EX_NOACTIVATE` back unless a drag is on.
-    unsafe {
-        let hwnd = HWND(hwnd.0);
-        SetWindowLongW(
-            hwnd,
-            GWL_EXSTYLE,
-            GetWindowLongW(hwnd, GWL_EXSTYLE) & !(WS_EX_NOACTIVATE.0 as i32),
-        );
-    }
+    let w = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        if on {
+            // WebView2 may have made new windows since the last drag: hook them too.
+            crate::file_drop::hook(w.app_handle(), &w);
+        }
+        let Ok(hwnd) = w.hwnd() else {
+            return;
+        };
+        // The subclass puts `WS_EX_NOACTIVATE` back unless a drag is on.
+        unsafe {
+            let hwnd = HWND(hwnd.0);
+            let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let next = if on {
+                ex & !(WS_EX_NOACTIVATE.0 as i32)
+            } else {
+                ex | (WS_EX_NOACTIVATE.0 as i32)
+            };
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+        }
+    });
 }
 
 #[cfg(not(windows))]
@@ -159,7 +163,7 @@ pub struct HitState(pub Mutex<Vec<HitRect>>);
 
 #[tauri::command]
 pub fn set_hit_rects(state: tauri::State<HitState>, rects: Vec<HitRect>) {
-    *state.0.lock().unwrap() = rects;
+    *state.0.lock().unwrap_or_else(|e| e.into_inner()) = rects;
 }
 
 /// While the island is being dragged the whole window takes the cursor, so
@@ -291,7 +295,7 @@ fn cursor_inside(app: &AppHandle, win: &WebviewWindow, margin: f64) -> bool {
         return false;
     };
     let rects = app.state::<HitState>();
-    let rects = rects.0.lock().unwrap();
+    let rects = rects.0.lock().unwrap_or_else(|e| e.into_inner());
     rects.iter().any(|r| {
         let left = origin.x as f64 + (r.x - margin) * scale;
         let top = origin.y as f64 + (r.y - margin).max(0.0) * scale;
@@ -498,7 +502,10 @@ fn fullscreen_app_active(island: &WebviewWindow) -> bool {
         if fg.is_invalid() {
             return false;
         }
-        let island_hwnd = island.hwnd().map(|h| h.0).unwrap_or(std::ptr::null_mut());
+        let Ok(island_hwnd) = island.hwnd() else {
+            return false;
+        };
+        let island_hwnd = island_hwnd.0;
         if fg.0 == island_hwnd {
             return false;
         }

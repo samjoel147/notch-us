@@ -43,24 +43,53 @@ impl Resolver {
             state.artist,
             state.duration_ms / 1000
         );
-        if let Some(found) = self.cache.lock().unwrap().get(&key) {
+        if let Some(found) = self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+        {
             return found.clone();
         }
-        if !self.in_flight.lock().unwrap().insert(key.clone()) {
-            return None;
+        {
+            let mut in_flight = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+            if in_flight.len() >= 4 || !in_flight.insert(key.clone()) {
+                return None;
+            }
         }
         let (title, artist, duration_ms) =
             (state.title.clone(), state.artist.clone(), state.duration_ms);
         let this = self.clone();
         std::thread::spawn(move || {
+            struct Guard {
+                in_flight: Arc<Mutex<HashSet<String>>>,
+                key: String,
+            }
+            impl Drop for Guard {
+                fn drop(&mut self) {
+                    self.in_flight
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&self.key);
+                }
+            }
+            let _guard = Guard {
+                in_flight: this.in_flight.clone(),
+                key: key.clone(),
+            };
             let window_says_youtube = browser_window_shows_youtube(&title);
-            let found =
-                find(&title, &artist, duration_ms, window_says_youtube).unwrap_or_else(|e| {
+            match find(&title, &artist, duration_ms, window_says_youtube) {
+                Ok(found) => {
+                    let mut cache = this.cache.lock().unwrap_or_else(|e| e.into_inner());
+                    if cache.len() >= 256 {
+                        cache.clear();
+                    }
+                    cache.insert(key, found);
+                }
+                Err(e) => {
                     log::info!("youtube: couldn't identify \"{title}\": {e}");
-                    None
-                });
-            this.cache.lock().unwrap().insert(key.clone(), found);
-            this.in_flight.lock().unwrap().remove(&key);
+                }
+            }
         });
         None
     }

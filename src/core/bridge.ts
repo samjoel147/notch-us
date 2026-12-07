@@ -9,28 +9,56 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 type Listener = () => void;
 const state = new Map<string, unknown>();
-const listeners = new Set<Listener>();
+const globalListeners = new Set<Listener>();
+const providerListeners = new Map<string, Set<Listener>>();
 const localEvents = new Map<string, Set<(payload: unknown) => void>>();
 
-function notify() {
-	for (const l of listeners) l();
+function notify(id?: string) {
+	for (const l of globalListeners) l();
+	if (id !== undefined) {
+		const scoped = providerListeners.get(id);
+		if (scoped) {
+			for (const l of scoped) l();
+		}
+		return;
+	}
+	for (const scoped of providerListeners.values()) {
+		for (const l of scoped) l();
+	}
 }
 
 function subscribe(listener: Listener) {
-	listeners.add(listener);
-	return () => listeners.delete(listener);
+	globalListeners.add(listener);
+	return () => {
+		globalListeners.delete(listener);
+	};
+}
+
+function subscribeProvider(id: string, listener: Listener) {
+	let set = providerListeners.get(id);
+	if (!set) {
+		set = new Set();
+		providerListeners.set(id, set);
+	}
+	set.add(listener);
+	return () => {
+		const current = providerListeners.get(id);
+		if (!current) return;
+		current.delete(listener);
+		if (current.size === 0) providerListeners.delete(id);
+	};
 }
 
 /** Set a provider's state locally (used by the browser mock). */
 export function publishLocal(id: string, data: unknown) {
 	state.set(id, data);
-	notify();
+	notify(id);
 }
 
 /** Emit an event locally (used by the browser mock). */
@@ -62,7 +90,7 @@ export async function startBridge() {
 
 	await listen<{ id: string; data: unknown }>("provider://update", (e) => {
 		state.set(e.payload.id, e.payload.data);
-		notify();
+		notify(e.payload.id);
 	});
 	const snapshot = await invoke<Record<string, unknown>>("get_snapshot");
 	for (const [id, data] of Object.entries(snapshot)) {
@@ -77,7 +105,8 @@ export const getProvider = <T>(id: string) => state.get(id) as T | undefined;
 export const subscribeProviders = (listener: Listener) => subscribe(listener);
 
 export function useProvider<T>(id: string): T | undefined {
-	return useSyncExternalStore(subscribe, () => state.get(id) as T | undefined);
+	const subscribeToId = useCallback((listener: Listener) => subscribeProvider(id, listener), [id]);
+	return useSyncExternalStore(subscribeToId, () => state.get(id) as T | undefined);
 }
 
 export function providerAction<T = unknown>(id: string, action: string, payload?: unknown) {

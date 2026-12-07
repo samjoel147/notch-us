@@ -204,8 +204,13 @@ fn read_new_lines(
     if file.seek(SeekFrom::Start(st.offset)).is_err() {
         return;
     }
+    const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
     let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
+    if (&mut file)
+        .take(MAX_READ_BYTES)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
         return;
     }
     // Only consume complete lines; a partially written one is read next time.

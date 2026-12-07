@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAppearance } from "../core/appearance";
 import { useTauriEvent } from "../core/bridge";
 import { cn } from "../core/cn";
@@ -37,14 +37,50 @@ export function Island() {
 	useSyncLocale();
 	useIslandFileDrop(ctl);
 
-	const bigSize = ctl.launcher ? launcherSize(ctl.entries.length) : focused?.view.expandedSize;
-	const g = geometry(v, look, mode, bigSize, primary);
+	const baseBigSize = ctl.launcher ? launcherSize(ctl.entries.length) : focused?.view.expandedSize;
+	const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
+	const [extraHeight, setExtraHeight] = useState(0);
+	const shellRef = useRef<HTMLDivElement>(null);
+
 	const big = mode === "expanded" || mode === "peek";
 	const hidden = mode === "hidden";
 	const swallowed = mode === "swallowed";
 	const resting = mode === "compact" || mode === "idle";
 	const showSecondary = mode === "compact" && secondary !== undefined;
 	const transition = big ? v.expandSpring : v.shellSpring;
+
+	const bigSize = useMemo(
+		() =>
+			baseBigSize ? { width: baseBigSize.width, height: baseBigSize.height + (big ? extraHeight : 0) } : undefined,
+		[baseBigSize, big, extraHeight],
+	);
+	const g = geometry(v, look, mode, bigSize, primary);
+
+	const content = islandContent(ctl, look, v, setContentEl);
+
+	// Reset dynamic overflow adjustment whenever the active panel or its base size changes.
+	const baseHeight = baseBigSize?.height;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset overflow compensation on view/size change
+	useEffect(() => {
+		setExtraHeight(0);
+	}, [content.key, mode, baseHeight]);
+
+	const measureOverflow = useCallback(() => {
+		if (!big || !contentEl || !shellRef.current || !baseBigSize) return;
+		// Ignore mid-spring frames before the shell has reached its target height.
+		if (shellRef.current.clientHeight < g.height - 2) return;
+		const overflow = Math.ceil(contentEl.scrollHeight - contentEl.clientHeight);
+		if (overflow > 2) {
+			setExtraHeight((prev) => Math.min(prev + overflow, Math.max(0, 560 - baseBigSize.height)));
+		}
+	}, [big, contentEl, g.height, baseBigSize]);
+
+	useEffect(() => {
+		if (!big || !contentEl) return;
+		const ro = new ResizeObserver(measureOverflow);
+		ro.observe(contentEl);
+		return () => ro.disconnect();
+	}, [big, contentEl, measureOverflow]);
 
 	const drag = useIslandDrag({
 		width: g.width,
@@ -69,7 +105,6 @@ export function Island() {
 		return () => setIslandControls(null);
 	}, [ctl.expand, ctl.collapse]);
 
-	const content = islandContent(ctl, look, v);
 	const rim = windows ? <Rim look={look} /> : null;
 	const bubble = { transition: v.shellSpring, rim, onOpen: ctl.expand };
 
@@ -79,11 +114,11 @@ export function Island() {
 			<div className="pointer-events-none fixed inset-0 flex items-start justify-center">
 				{/* The tray's black hole: the island spins into its own center and comes back out. */}
 				<motion.div
-					className="pointer-events-none relative flex origin-center justify-center"
+					className="pointer-events-none relative flex origin-top justify-center"
 					// Spinning away can't be followed by a rectangular cutout.
 					{...(swallowed ? { "data-glass-off": true } : {})}
 					initial={false}
-					animate={swallowed ? { scale: 0, rotate: -200, opacity: 0 } : { scale: 1, rotate: 0, opacity: 1 }}
+					animate={swallowed ? { scale: 0, rotate: -200, opacity: 0 } : { scale: look.scale, rotate: 0, opacity: 1 }}
 					transition={
 						swallowed
 							? { duration: 0.46, ease: [0.55, 0, 1, 0.45] }
@@ -91,6 +126,7 @@ export function Island() {
 					}
 				>
 					<motion.div
+						ref={shellRef}
 						className={cn(
 							"pointer-events-auto relative touch-none will-change-[width,height,transform]",
 							drag.dragging && "cursor-grabbing **:cursor-grabbing",
@@ -101,6 +137,7 @@ export function Island() {
 						onPointerDown={drag.onPointerDown}
 						onClickCapture={drag.onClickCapture}
 						onUpdate={drag.onShellUpdate}
+						onAnimationComplete={measureOverflow}
 						onWheel={ctl.onWheel}
 						initial={false}
 						animate={{

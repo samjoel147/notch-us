@@ -50,15 +50,35 @@ pub fn spawn(app: AppHandle) {
 /// Look for a newer release and download it. Returns the version waiting to
 /// be installed, if any.
 async fn check(app: &AppHandle) -> tauri_plugin_updater::Result<Option<String>> {
-    if let Some((update, _)) = &*app.state::<Pending>().0.lock().unwrap() {
+    static CHECKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if let Some((update, _)) = &*app
+        .state::<Pending>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+    {
         return Ok(Some(update.version.clone())); // already waiting on the user
     }
+    if CHECKING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(None);
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            CHECKING.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let _guard = Guard;
+
     let Some(update) = app.updater()?.check().await? else {
         return Ok(None);
     };
     let bytes = update.download(|_, _| {}, || {}).await?;
     let version = update.version.clone();
-    *app.state::<Pending>().0.lock().unwrap() = Some((update, bytes));
+    *app.state::<Pending>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some((update, bytes));
     crate::tray::show_update(app, &version);
     Ok(Some(version))
 }
@@ -95,11 +115,17 @@ pub fn install(app: &AppHandle) {
     let Some(pending) = app.try_state::<Pending>() else {
         return;
     };
-    let Some((update, bytes)) = pending.0.lock().unwrap().take() else {
+    let Some((update, bytes)) = pending
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
         return;
     };
-    if let Err(e) = update.install(bytes) {
+    if let Err(e) = update.install(bytes.clone()) {
         log::error!("update install failed: {e}");
+        *pending.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((update, bytes));
         return;
     }
     app.restart();

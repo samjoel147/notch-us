@@ -267,6 +267,8 @@ impl Worker {
         self.state.loading = true;
         self.publish();
 
+        let mut fetched_any = false;
+        self.state.new_issue = None;
         for i in 0..self.state.repos.len() {
             if self.state.rate_limited_until.is_some() {
                 break;
@@ -274,6 +276,7 @@ impl Worker {
             let name = self.state.repos[i].name.clone();
             match api::repo_issues(&name, token.as_deref()) {
                 Ok(found) => {
+                    fetched_any = true;
                     let repo = &mut self.state.repos[i];
                     let prev_number = repo.latest.as_ref().map(|l| l.number);
                     if let (Some(prev), Some(latest)) = (prev_number, &found.latest)
@@ -304,7 +307,9 @@ impl Worker {
         }
 
         self.state.loading = false;
-        self.state.updated_at = Some(now_ms());
+        if fetched_any {
+            self.state.updated_at = Some(now_ms());
+        }
         self.publish();
     }
 }

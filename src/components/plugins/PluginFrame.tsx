@@ -26,14 +26,21 @@ export function PluginFrame({
 }) {
 	const ref = useRef<HTMLIFrameElement>(null);
 	const look = useAppearance();
-	const isLight = look.theme === "light" || look.theme === "glass-light";
+	const resolvedTheme =
+		look.theme === "auto"
+			? window.matchMedia("(prefers-color-scheme: light)").matches
+				? "light"
+				: "dark"
+			: look.theme;
+	const isLight = resolvedTheme === "light" || resolvedTheme === "glass-light";
 
 	// Before the page's first script runs, so its "hello" finds us.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: keep frame ready state stable across plugin metadata updates
 	useLayoutEffect(() => {
 		const win = ref.current?.contentWindow;
 		if (!win) return;
 		return registerFrame(win, plugin, context, module);
-	}, [plugin, context, module]);
+	}, [plugin.id, context, module]);
 
 	return (
 		<iframe

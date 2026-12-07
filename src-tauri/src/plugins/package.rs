@@ -64,16 +64,18 @@ pub fn unpack(zip: &[u8], dest: &Path) -> Result<(Manifest, FileHashes), String>
             return Err(format!("{name}: links aren't allowed"));
         }
         check_path(&name)?;
-        total += entry.size();
-        if total > MAX_UNPACKED_BYTES {
-            return Err("the package is too big once unpacked".into());
-        }
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
-        // `take`: the size in the header is only a claim.
+        let remaining = MAX_UNPACKED_BYTES.saturating_sub(total);
+        let hint = entry.size().min(remaining).min(1024 * 1024) as usize;
+        let mut bytes = Vec::with_capacity(hint);
+        // `take(remaining + 1)`: the size in the header is only a claim.
         (&mut entry)
-            .take(MAX_UNPACKED_BYTES)
+            .take(remaining.saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|e| format!("{name}: {e}"))?;
+        if (bytes.len() as u64) > remaining {
+            return Err("the package is too big once unpacked".into());
+        }
+        total += bytes.len() as u64;
         let path = dest.join(&name);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

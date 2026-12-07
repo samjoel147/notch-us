@@ -84,6 +84,9 @@ pub fn poll_loop(hub: Arc<Hub>, playing_flag: Arc<AtomicBool>, spotify: Arc<Spot
                 state
             }
             Some(Ok(None)) => {
+                track_key.clear();
+                thumbnail = None;
+                thumb_attempts = 0;
                 spotify.set_wanted(false);
                 MusicState {
                     volume: super::volume::system(),
@@ -93,6 +96,9 @@ pub fn poll_loop(hub: Arc<Hub>, playing_flag: Arc<AtomicBool>, spotify: Arc<Spot
                 }
             }
             Some(Err(_)) | None => {
+                track_key.clear();
+                thumbnail = None;
+                thumb_attempts = 0;
                 manager = None;
                 MusicState {
                     volume: super::volume::system(),
@@ -133,7 +139,10 @@ pub fn control(action: &str, payload: Value) -> Result<()> {
             true
         }
         "seek" => {
-            let ms = payload.as_u64().unwrap_or(0) as i64;
+            let ms = payload
+                .as_u64()
+                .or_else(|| payload.as_f64().map(|v| v.max(0.0).round() as u64))
+                .unwrap_or(0) as i64;
             session
                 .TryChangePlaybackPositionAsync(ms * 10_000)?
                 .join()?
@@ -169,8 +178,12 @@ fn read_state(manager: &SessionManager) -> Result<Option<(MusicState, Session)>>
     }
 
     let playing = info.PlaybackStatus()? == Status::Playing;
-    let duration_ms =
-        (timeline.EndTime()?.Duration - timeline.StartTime()?.Duration).max(0) as u64 / 10_000;
+    let duration_ms = (timeline
+        .EndTime()?
+        .Duration
+        .saturating_sub(timeline.StartTime()?.Duration))
+    .max(0) as u64
+        / 10_000;
     let mut position_ms = timeline.Position()?.Duration.max(0) as u64 / 10_000;
     let now = now_ms();
     if playing {
@@ -211,15 +224,17 @@ fn read_state(manager: &SessionManager) -> Result<Option<(MusicState, Session)>>
 }
 
 fn read_thumbnail(session: &Session) -> Result<Option<String>> {
+    const MAX_THUMBNAIL_BYTES: u64 = 4 * 1024 * 1024;
     let props = session.TryGetMediaPropertiesAsync()?.join()?;
     let Ok(reference) = props.Thumbnail() else {
         return Ok(None);
     };
     let stream = reference.OpenReadAsync()?.join()?;
-    let size = stream.Size()? as u32;
-    if size == 0 {
+    let raw_size = stream.Size()?;
+    if raw_size == 0 || raw_size > MAX_THUMBNAIL_BYTES {
         return Ok(None);
     }
+    let size = raw_size as u32;
     let mime = stream
         .ContentType()
         .map(|s| s.to_string())

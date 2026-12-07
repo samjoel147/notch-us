@@ -67,7 +67,13 @@ export function YouTubeMirror({
 			post({ event: "command", func, args, id: 1, channel: "widget" });
 
 		const onMessage = (e: MessageEvent) => {
-			if (e.source !== frame.current?.contentWindow || typeof e.data !== "string") return;
+			if (
+				e.origin !== "https://www.youtube-nocookie.com" ||
+				e.source !== frame.current?.contentWindow ||
+				typeof e.data !== "string"
+			) {
+				return;
+			}
 			let data: { event?: string; info?: unknown };
 			try {
 				data = JSON.parse(e.data);
@@ -93,8 +99,8 @@ export function YouTubeMirror({
 			if (!live && time.current >= 0 && Math.abs(time.current - positionMs / 1000) > MAX_DRIFT) {
 				command("seekTo", [positionMs / 1000, true]);
 			}
-			// YT.PlayerState: 1 = playing.
-			if (playing && state.current !== 1) command("playVideo");
+			// YT.PlayerState: 1 = playing, 3 = buffering.
+			if (playing && state.current !== 1 && state.current !== 3) command("playVideo");
 			if (!playing && state.current === 1) command("pauseVideo");
 		}, 1000);
 

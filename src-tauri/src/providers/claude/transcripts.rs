@@ -224,8 +224,13 @@ fn read_new_lines(path: &Path, st: &mut FileState, totals: &mut Totals) {
     if file.seek(SeekFrom::Start(st.offset)).is_err() {
         return;
     }
+    const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
     let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
+    if (&mut file)
+        .take(MAX_READ_BYTES)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
         return;
     }
     // Only consume complete lines; a partially written one is read next time.
@@ -353,13 +358,13 @@ fn count_usage(
     else {
         return;
     };
-    let key = format!(
-        "{}:{}",
-        v["message"]["id"].as_str().unwrap_or(""),
-        v["requestId"].as_str().unwrap_or("")
-    );
-    if !totals.seen.insert(key) {
-        return;
+    let msg_id = v["message"]["id"].as_str().unwrap_or("");
+    let req_id = v["requestId"].as_str().unwrap_or("");
+    if !msg_id.is_empty() || !req_id.is_empty() {
+        let key = format!("{msg_id}:{req_id}");
+        if !totals.seen.insert(key) {
+            return;
+        }
     }
     let n = |k: &str| usage[k].as_u64().unwrap_or(0);
     let (input, output, cache_read, cache_write) = (
