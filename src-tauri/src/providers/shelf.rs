@@ -414,7 +414,11 @@ mod tests {
         );
         assert_eq!(
             url_display_name("https://example.com/café-éééééééééééééééééééé"),
+<<<<<<< HEAD
             Some("example.com/caf%C3%A9-%C3%A9%C3%A…".to_string())
+=======
+            Some("example.com/café-éééééééééééééééé…".to_string())
+>>>>>>> 3629154d3a3d36164d5068248ca100101d70f9d8
         );
         assert_eq!(url_display_name("not a url"), None);
     }
