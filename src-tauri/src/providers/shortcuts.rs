@@ -42,7 +42,7 @@ const BUILTIN_ACTIONS: [Action; 3] = [
     },
     Action {
         id: "mute",
-        default: "Alt+M",
+        default: "Ctrl+M",
         fallback: Some("Ctrl+Alt+M"),
     },
 ];
@@ -208,20 +208,37 @@ fn sync(hub: &Hub, paused: bool) {
     let mut registered = Vec::new();
     let mut state = Map::new();
 
-    for action in desired_shortcuts(app, &settings) {
-        let uses_default = action.chosen.is_none();
-        let mut candidates = match action.chosen {
+    let desired = desired_shortcuts(app, &settings);
+    let candidates_for = |action: &DesiredShortcut| -> Vec<String> {
+        if paused {
+            return Vec::new();
+        }
+        let mut c = match &action.chosen {
             Some(keys) => vec![keys.trim().to_string()],
             None => action
                 .default
+                .clone()
                 .into_iter()
-                .chain(action.fallback)
+                .chain(action.fallback.clone())
                 .collect::<Vec<_>>(),
         };
-        candidates.retain(|keys| !keys.trim().is_empty());
-        if paused {
-            candidates.clear();
+        c.retain(|keys| !keys.trim().is_empty());
+        c
+    };
+
+    // Unregister removed or changed shortcuts first so swapping two bindings succeeds.
+    for entry in &previous {
+        let keep = desired.iter().any(|action| {
+            action.id == entry.id && candidates_for(action).contains(&entry.keys)
+        });
+        if !keep {
+            let _ = global.unregister(entry.shortcut);
         }
+    }
+
+    for action in desired {
+        let uses_default = action.chosen.is_none();
+        let candidates = candidates_for(&action);
 
         let mut status = Status::default();
         let existing = previous.iter().find(|entry| entry.id == action.id);
@@ -229,9 +246,6 @@ fn sync(hub: &Hub, paused: bool) {
             status.keys = Some(entry.keys.clone());
             registered.push(entry.clone());
         } else {
-            if let Some(entry) = existing {
-                let _ = global.unregister(entry.shortcut);
-            }
             for keys in &candidates {
                 match keys
                     .parse::<Shortcut>()

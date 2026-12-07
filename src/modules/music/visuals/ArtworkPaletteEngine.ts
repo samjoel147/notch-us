@@ -28,7 +28,14 @@ const DEFAULT_PALETTE: ArtworkPalette = {
 	isMonochrome: true,
 };
 
+const MAX_PALETTE_CACHE = 32;
 const paletteCache = new Map<string, ArtworkPalette>();
+
+function toAlphaColor(color: string, alpha: number): string {
+	const rgb = color.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+	if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
+	return `color-mix(in srgb, ${color} ${Math.round(alpha * 100)}%, transparent)`;
+}
 
 /**
  * Extracts a harmonized perceptual palette from an artwork image URL or data URL.
@@ -37,16 +44,18 @@ export async function extractArtworkPalette(
 	src: string | null | undefined,
 	providerFallbackColor = "rgb(215, 220, 235)",
 ): Promise<ArtworkPalette> {
+	const fallbackPalette: ArtworkPalette = {
+		...DEFAULT_PALETTE,
+		dominant: providerFallbackColor,
+		vibrant: providerFallbackColor,
+		secondary: providerFallbackColor,
+		complementary: providerFallbackColor,
+		backgroundCompatible: toAlphaColor(providerFallbackColor, 0.1),
+		glow: toAlphaColor(providerFallbackColor, 0.4),
+	};
+
 	if (!src) {
-		return {
-			...DEFAULT_PALETTE,
-			dominant: providerFallbackColor,
-			vibrant: providerFallbackColor,
-			secondary: providerFallbackColor,
-			complementary: providerFallbackColor,
-			backgroundCompatible: `${providerFallbackColor}18`,
-			glow: `${providerFallbackColor}66`,
-		};
+		return fallbackPalette;
 	}
 
 	const cached = paletteCache.get(src);
@@ -54,20 +63,26 @@ export async function extractArtworkPalette(
 
 	return new Promise((resolve) => {
 		const img = new Image();
-		img.crossOrigin = "anonymous";
+		if (src.startsWith("http://") || src.startsWith("https://")) {
+			img.crossOrigin = "anonymous";
+		}
 
 		img.onload = () => {
 			try {
 				const palette = analyzeImage(img, providerFallbackColor);
+				if (paletteCache.size >= MAX_PALETTE_CACHE) {
+					const oldest = paletteCache.keys().next().value;
+					if (oldest !== undefined) paletteCache.delete(oldest);
+				}
 				paletteCache.set(src, palette);
 				resolve(palette);
 			} catch {
-				resolve(DEFAULT_PALETTE);
+				resolve(fallbackPalette);
 			}
 		};
 
 		img.onerror = () => {
-			resolve(DEFAULT_PALETTE);
+			resolve(fallbackPalette);
 		};
 
 		img.src = src;

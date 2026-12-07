@@ -120,7 +120,7 @@ export function MusicVisualizer({ playing, color, height = 16, barWidth = 2.5, c
 						className="size-1.5 rounded-full transition-colors duration-300"
 						style={{
 							backgroundColor: barColor,
-							boxShadow: playing ? `0 0 6px ${barColor}80` : "none",
+							boxShadow: playing ? `0 0 6px color-mix(in srgb, ${barColor} 50%, transparent)` : "none",
 						}}
 					/>
 				))}
@@ -146,7 +146,7 @@ export function MusicVisualizer({ playing, color, height = 16, barWidth = 2.5, c
 						width: barWidth,
 						height: "100%",
 						backgroundColor: barColor,
-						boxShadow: playing ? `0 0 6px ${barColor}66` : "none",
+						boxShadow: playing ? `0 0 6px color-mix(in srgb, ${barColor} 40%, transparent)` : "none",
 					}}
 				/>
 			))}

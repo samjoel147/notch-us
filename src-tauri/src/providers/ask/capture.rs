@@ -32,8 +32,9 @@ pub fn capture(hwnd: Option<HWND>, folder: &Path) -> Option<Shot> {
     std::fs::create_dir_all(folder).ok()?;
     delete_old(folder);
     let path = folder.join(format!(
-        "shot-{}.png",
-        chrono::Local::now().format("%Y%m%d-%H%M%S")
+        "shot-{}-{}.png",
+        chrono::Local::now().format("%Y%m%d-%H%M%S"),
+        crate::providers::now_ms() % 1000
     ));
 
     let window =
@@ -104,6 +105,9 @@ fn capture_monitor() -> Option<Image> {
 
 /// All one color (typically black): the window didn't draw into PrintWindow.
 fn is_blank(image: &Image) -> bool {
+    if image.width == 0 || image.height == 0 {
+        return true;
+    }
     let pixel = |x: u32, y: u32| {
         let i = ((y * image.height / 12).min(image.height - 1) * image.width
             + (x * image.width / 12).min(image.width - 1)) as usize

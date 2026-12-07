@@ -39,11 +39,22 @@ pub fn is_pip_open(app: AppHandle) -> bool {
 
 #[tauri::command]
 pub fn open_pip(app: AppHandle) -> Result<(), String> {
+    static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if let Some(win) = app.get_webview_window(PIP_LABEL) {
         return win.set_focus().map_err(|e| e.to_string());
     }
+    if OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
     // Building a webview from a sync command deadlocks on Windows (see settings.rs).
     std::thread::spawn(move || {
+        struct Guard;
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let _guard = Guard;
         if let Err(e) = create(&app) {
             log::error!("pip window: {e}");
         }
@@ -147,6 +158,9 @@ pub fn pip_snap(app: AppHandle) -> Result<(), String> {
 /// Mouse wheel over the video: grow or shrink around its center, keeping 16:9.
 #[tauri::command]
 pub fn pip_resize(app: AppHandle, delta: f64) -> Result<(), String> {
+    if !delta.is_finite() {
+        return Err("invalid delta".into());
+    }
     let win = app.get_webview_window(PIP_LABEL).ok_or("no pip window")?;
     let scale = win.scale_factor().map_err(|e| e.to_string())?;
     let old = win.outer_size().map_err(|e| e.to_string())?;

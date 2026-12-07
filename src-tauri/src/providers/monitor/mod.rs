@@ -30,14 +30,11 @@ pub const ID: &str = "monitor";
 const ENABLED_KEY: &str = "module.monitor.enabled";
 const ALERTS_KEY: &str = "monitor.alerts";
 const BUBBLE_KEY: &str = "monitor.showBubble";
-const TICK: Duration = Duration::from_secs(1);
 const HISTORY: usize = 60;
 /// How long a maxed-out CPU or memory lasts before the alert.
 const SUSTAINED: Duration = Duration::from_secs(30);
 const CPU_HIGH: f64 = 90.0;
-const CPU_RESET: f64 = 70.0;
 const MEMORY_HIGH: f64 = 90.0;
-const MEMORY_RESET: f64 = 80.0;
 /// At most one alert of each kind this often.
 const COOLDOWN: Duration = Duration::from_secs(15 * 60);
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -387,7 +384,15 @@ fn run(ctx: Arc<Ctx>) {
     let mut history: VecDeque<Sample> = VecDeque::with_capacity(HISTORY);
     let (mut cpu_watch, mut memory_watch) = (Watch::default(), Watch::default());
     loop {
-        std::thread::sleep(TICK);
+        let poll_ms = ctx
+            .hub
+            .app()
+            .try_state::<Settings>()
+            .and_then(|s| s.get("monitor.pollRate"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(1000)
+            .clamp(500, 5000);
+        std::thread::sleep(Duration::from_millis(poll_ms));
         if !ctx.setting(ENABLED_KEY, true) {
             sampler = None;
             history.clear();
@@ -406,16 +411,29 @@ fn run(ctx: Arc<Ctx>) {
         if ctx.setting(ALERTS_KEY, true) {
             let now = Instant::now();
             let app = ctx.hub.app();
+            let settings = app.try_state::<Settings>();
+            let cpu_high = settings
+                .as_ref()
+                .and_then(|s| s.get("monitor.cpuThreshold"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(CPU_HIGH)
+                .clamp(50.0, 100.0);
+            let mem_high = settings
+                .as_ref()
+                .and_then(|s| s.get("monitor.ramThreshold"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(MEMORY_HIGH)
+                .clamp(50.0, 100.0);
             if let Some(cpu) = sample.cpu
-                && cpu_watch.update(cpu as f64, CPU_HIGH, CPU_RESET, now)
+                && cpu_watch.update(cpu as f64, cpu_high, (cpu_high - 20.0).max(30.0), now)
             {
                 alert_cpu(app, cpu as f64, cores);
             }
             if let Some((used, total)) = sample.memory
                 && memory_watch.update(
                     used as f64 * 100.0 / total.max(1) as f64,
-                    MEMORY_HIGH,
-                    MEMORY_RESET,
+                    mem_high,
+                    (mem_high - 10.0).max(40.0),
                     now,
                 )
             {

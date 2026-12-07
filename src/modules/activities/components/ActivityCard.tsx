@@ -67,7 +67,7 @@ export function PrivacyCard({ activity: a }: { activity: Activity }) {
 							>
 								{app.icon ? (
 									<img src={app.icon} alt="" className="size-4 rounded object-contain" />
-								) : app.kind === "camera" ? (
+								) : app.kind === "camera" || app.kind === "both" ? (
 									<Video size={13} className="text-ok" />
 								) : (
 									<Mic size={13} className="text-warn" />
@@ -76,10 +76,14 @@ export function PrivacyCard({ activity: a }: { activity: Activity }) {
 								<span
 									className={cn(
 										"rounded px-1.5 py-0.5 text-[9.5px] font-semibold",
-										app.kind === "camera" ? "bg-ok/20 text-ok" : "bg-warn/20 text-warn",
+										app.kind === "camera"
+											? "bg-ok/20 text-ok"
+											: app.kind === "both"
+												? "bg-accent/20 text-accent"
+												: "bg-warn/20 text-warn",
 									)}
 								>
-									{app.kind === "camera" ? "Camera" : "Mic"}
+									{app.kind === "camera" ? "Camera" : app.kind === "both" ? "Cam + Mic" : "Mic"}
 								</span>
 							</div>
 						))}

@@ -22,10 +22,15 @@ static OUTGOING: AtomicBool = AtomicBool::new(false);
 
 /// Runs a drag that starts on the island; it blocks until the drop.
 pub fn outgoing<R>(drag: impl FnOnce() -> R) -> R {
+    struct OutgoingGuard;
+    impl Drop for OutgoingGuard {
+        fn drop(&mut self) {
+            OUTGOING.store(false, Ordering::Relaxed);
+        }
+    }
     OUTGOING.store(true, Ordering::Relaxed);
-    let result = drag();
-    OUTGOING.store(false, Ordering::Relaxed);
-    result
+    let _guard = OutgoingGuard;
+    drag()
 }
 
 /// Whether a drag the drop target sees should be taken as files coming in.
@@ -142,6 +147,19 @@ mod imp {
     }
 
     /// Paths in the data object, if it carries files.
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STASH_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn next_stash_seq() -> u64 {
+        STASH_SEQ.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn set_effect(effect: *mut DROPEFFECT, value: DROPEFFECT) {
+        if !effect.is_null() {
+            unsafe { *effect = value };
+        }
+    }
+
     fn paths(data: Option<&IDataObject>) -> Option<Vec<String>> {
         let format = FORMATETC {
             cfFormat: CF_HDROP.0,
@@ -152,16 +170,28 @@ mod imp {
         };
         let data = data?;
         let mut medium = unsafe { data.GetData(&format) }.ok()?;
+        if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+            unsafe { ReleaseStgMedium(&mut medium) };
+            return None;
+        }
         let hdrop = HDROP(unsafe { medium.u.hGlobal.0 });
         let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
         let paths: Vec<String> = (0..count)
-            .map(|i| {
+            .filter_map(|i| {
                 let len = unsafe { DragQueryFileW(hdrop, i, None) } as usize;
+                if len == 0 {
+                    return None;
+                }
                 let mut buf = vec![0u16; len + 1];
-                unsafe { DragQueryFileW(hdrop, i, Some(&mut buf)) };
-                OsString::from_wide(&buf[..len])
-                    .to_string_lossy()
-                    .into_owned()
+                let copied = unsafe { DragQueryFileW(hdrop, i, Some(&mut buf)) } as usize;
+                if copied == 0 {
+                    return None;
+                }
+                Some(
+                    OsString::from_wide(&buf[..copied])
+                        .to_string_lossy()
+                        .into_owned(),
+                )
             })
             .collect();
         unsafe { ReleaseStgMedium(&mut medium) };
@@ -178,6 +208,10 @@ mod imp {
         };
         let data = data?;
         let mut medium = unsafe { data.GetData(&format) }.ok()?;
+        if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+            unsafe { ReleaseStgMedium(&mut medium) };
+            return None;
+        }
         let global = HGLOBAL(unsafe { medium.u.hGlobal.0 });
         let size = unsafe { GlobalSize(global) };
         if size == 0 {
@@ -217,20 +251,26 @@ mod imp {
             .unwrap_or_default()
             .as_millis();
 
+        let seq = next_stash_seq();
+
         if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-            let sanitized: String = trimmed
+            let clean_url: String = trimmed
+                .chars()
+                .filter(|&c| c != '\r' && c != '\n')
+                .collect();
+            let sanitized: String = clean_url
                 .chars()
                 .map(|c| if c.is_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
                 .take(30)
                 .collect();
-            let file_name = format!("{}_{}.url", sanitized, timestamp);
+            let file_name = format!("{}_{}_{}.url", sanitized, timestamp, seq);
             let file_path = stash_dir.join(file_name);
-            let content = format!("[InternetShortcut]\r\nURL={}\r\n", trimmed);
+            let content = format!("[InternetShortcut]\r\nURL={}\r\n", clean_url);
             if std::fs::write(&file_path, content).is_ok() {
                 return Some(file_path.to_string_lossy().into_owned());
             }
         } else {
-            let file_name = format!("note_{}.txt", timestamp);
+            let file_name = format!("note_{}_{}.txt", timestamp, seq);
             let file_path = stash_dir.join(file_name);
             if std::fs::write(&file_path, trimmed).is_ok() {
                 return Some(file_path.to_string_lossy().into_owned());
@@ -249,6 +289,10 @@ mod imp {
         };
         let data = data?;
         let mut medium = unsafe { data.GetData(&format) }.ok()?;
+        if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+            unsafe { ReleaseStgMedium(&mut medium) };
+            return None;
+        }
         let global = HGLOBAL(unsafe { medium.u.hGlobal.0 });
         let size = unsafe { GlobalSize(global) };
         if size == 0 {
@@ -277,7 +321,8 @@ mod imp {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        let file_path = stash_dir.join(format!("dropped_image_{}.png", timestamp));
+        let seq = next_stash_seq();
+        let file_path = stash_dir.join(format!("dropped_image_{}_{}.png", timestamp, seq));
         std::fs::write(&file_path, png).ok()?;
         Some(file_path.to_string_lossy().into_owned())
     }
@@ -309,13 +354,14 @@ mod imp {
                 self.emit(DropEvent::Enter);
             }
             // Copy: the source keeps its files (the shelf only keeps a reference).
-            unsafe {
-                *effect = if files {
+            set_effect(
+                effect,
+                if files {
                     DROPEFFECT_COPY
                 } else {
                     DROPEFFECT_NONE
-                }
-            };
+                },
+            );
             Ok(())
         }
 
@@ -325,13 +371,14 @@ mod imp {
             _pt: &POINTL,
             effect: *mut DROPEFFECT,
         ) -> windows::core::Result<()> {
-            unsafe {
-                *effect = if self.files.get() {
+            set_effect(
+                effect,
+                if self.files.get() {
                     DROPEFFECT_COPY
                 } else {
                     DROPEFFECT_NONE
-                }
-            };
+                },
+            );
             Ok(())
         }
 
@@ -350,17 +397,17 @@ mod imp {
             effect: *mut DROPEFFECT,
         ) -> windows::core::Result<()> {
             if !self.files.replace(false) {
-                unsafe { *effect = DROPEFFECT_NONE };
+                set_effect(effect, DROPEFFECT_NONE);
                 return Ok(());
             }
             match extract_all(&self.app, data.as_ref()) {
                 Some(paths) if !paths.is_empty() => {
                     self.emit(DropEvent::Drop { paths });
-                    unsafe { *effect = DROPEFFECT_COPY };
+                    set_effect(effect, DROPEFFECT_COPY);
                 }
                 _ => {
                     self.emit(DropEvent::Leave);
-                    unsafe { *effect = DROPEFFECT_NONE };
+                    set_effect(effect, DROPEFFECT_NONE);
                 }
             }
             Ok(())

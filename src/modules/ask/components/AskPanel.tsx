@@ -97,12 +97,18 @@ export function AskPanel({ state }: { state: AskState | undefined }) {
 		window.setTimeout(() => input.current?.focus(), 30);
 	}
 
-	function send() {
+	async function send() {
 		if (running || (!draft.trim() && !attachments.length)) return;
-		providerAction(ASK_PROVIDER, "send", { text: draft, attachments });
-		setDraft("");
-		pendingAttachments.set([]);
-		setCopied(false);
+		const text = draft;
+		const files = attachments;
+		try {
+			await providerAction(ASK_PROVIDER, "send", { text, attachments: files });
+			setDraft("");
+			pendingAttachments.set([]);
+			setCopied(false);
+		} catch {
+			// Keep draft and attachments intact if IPC fails.
+		}
 	}
 
 	function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {

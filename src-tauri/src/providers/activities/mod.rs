@@ -17,6 +17,7 @@ mod volume;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use tauri::Manager;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -126,12 +127,34 @@ impl Activities {
 
     /// Adds or replaces an activity (same id = update).
     pub fn upsert(&self, mut activity: Activity) {
-        activity.updated_at = now_ms();
-        self.0
-            .items
-            .lock()
-            .unwrap()
-            .insert(activity.id.clone(), activity);
+        let now = now_ms();
+        activity.updated_at = now;
+        if activity.expires_at.is_some()
+            && activity.priority < 80
+            && !matches!(activity.source.as_str(), "volume" | "brightness")
+            && let Some(secs) = self
+                .0
+                .hub
+                .app()
+                .try_state::<crate::settings::Settings>()
+                .and_then(|s| s.get("activities.alert.duration"))
+                .and_then(|v| v.as_f64())
+        {
+            let ms = (secs.clamp(1.0, 10.0) * 1000.0).round() as u64;
+            activity.expires_at = Some(now + ms);
+        }
+        let mut items = self.0.items.lock().unwrap_or_else(|e| e.into_inner());
+        if !items.contains_key(&activity.id)
+            && items.len() >= 64
+            && let Some(oldest_id) = items
+                .values()
+                .min_by_key(|a| (a.priority, a.updated_at))
+                .map(|a| a.id.clone())
+        {
+            items.remove(&oldest_id);
+        }
+        items.insert(activity.id.clone(), activity);
+        drop(items);
         self.publish();
     }
 

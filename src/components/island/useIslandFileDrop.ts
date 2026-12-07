@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { draggingFiles } from "../../core/island";
+import { behaviorSettings, getSettings, readSetting } from "../../core/settings";
 import { useFileDrop } from "../../core/useFileDrop";
 import type { IslandController } from "../../core/useIslandController";
 import { attachFiles } from "../../modules/ask/store";
@@ -17,6 +18,8 @@ export function useIslandFileDrop(ctl: IslandController) {
 	live.current = ctl;
 	const leaveTimer = useRef<number | undefined>(undefined);
 	const asking = () => live.current.mode === "expanded" && live.current.tab === "ask";
+	const hasShelf = () => live.current.entries.some((e) => e.module.id === "shelf");
+	const openedByDrag = useRef(false);
 
 	useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
@@ -25,8 +28,13 @@ export function useIslandFileDrop(ctl: IslandController) {
 			window.clearTimeout(leaveTimer.current);
 			draggingFiles.set(true);
 			ctl.keepOpen(true, "files");
-			if (asking()) ctl.expand();
-			else ctl.expand("shelf");
+			if (asking()) {
+				openedByDrag.current = false;
+				ctl.expand();
+			} else if (hasShelf()) {
+				openedByDrag.current = live.current.mode !== "expanded";
+				ctl.expand("shelf");
+			}
 		},
 		onLeave: () => {
 			window.clearTimeout(leaveTimer.current);
@@ -34,19 +42,24 @@ export function useIslandFileDrop(ctl: IslandController) {
 			leaveTimer.current = window.setTimeout(() => {
 				draggingFiles.set(false);
 				ctl.keepOpen(false, "files");
+				if (openedByDrag.current && readSetting(getSettings(), behaviorSettings.closeOn) !== "leave") {
+					openedByDrag.current = false;
+					ctl.collapse();
+				}
 			}, DRAG_LEAVE_GRACE_MS);
 		},
 		onDrop: (paths) => {
 			window.clearTimeout(leaveTimer.current);
 			draggingFiles.set(false);
 			const toAsk = asking();
+			const wasOpenedByDrag = openedByDrag.current;
+			openedByDrag.current = false;
 			ctl.keepOpen(false, "files");
 			if (toAsk) {
 				attachFiles(paths);
-			} else {
+			} else if (hasShelf()) {
 				addToShelf(paths);
-				// Pointer still over the island: it stays open; otherwise a peek.
-				ctl.peek("shelf");
+				if (wasOpenedByDrag) ctl.peek("shelf");
 			}
 		},
 	});

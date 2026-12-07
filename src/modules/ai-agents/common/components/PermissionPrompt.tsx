@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../../../../core/i18n";
 import { formatAgo } from "../format";
 import type { AgentSessionRef, PermissionDecision } from "../types";
@@ -18,7 +18,7 @@ export function PermissionPrompt({ item, now, more }: { item: AgentSessionRef; n
 	const [error, setError] = useState<string | null>(null);
 
 	const decide = async (decision: PermissionDecision) => {
-		if (!agent.decide) return;
+		if (!agent.decide || busy) return;
 		setBusy(decision);
 		setError(null);
 		try {
@@ -28,6 +28,31 @@ export function PermissionPrompt({ item, now, more }: { item: AgentSessionRef; n
 			setBusy(null);
 		}
 	};
+
+	const decideRef = useRef(decide);
+	decideRef.current = decide;
+
+	// One-keystroke permission shortcuts: Y = Allow, A = Always, N = Deny.
+	useEffect(() => {
+		const onKey = (e: KeyboardEvent) => {
+			if (e.ctrlKey || e.metaKey || e.altKey) return;
+			const tag = (e.target as HTMLElement | null)?.tagName;
+			if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement | null)?.isContentEditable) return;
+			const k = e.key.toLowerCase();
+			if (k === "y") {
+				e.preventDefault();
+				void decideRef.current("allow");
+			} else if (k === "a" && request.always) {
+				e.preventDefault();
+				void decideRef.current("always");
+			} else if (k === "n") {
+				e.preventDefault();
+				void decideRef.current("deny");
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [request.always]);
 
 	return (
 		<div
@@ -57,30 +82,33 @@ export function PermissionPrompt({ item, now, more }: { item: AgentSessionRef; n
 			<div className="flex items-center gap-2">
 				<button
 					type="button"
-					className="h-7 rounded-[14px] px-3.5 text-[12px] font-bold transition-[filter,background] duration-150 disabled:opacity-55 bg-(--agent) text-white enabled:hover:brightness-112"
+					className="inline-flex h-7 items-center gap-1.5 rounded-[14px] px-3 text-[12px] font-bold transition-[filter,background] duration-150 disabled:opacity-55 bg-(--agent) text-white enabled:hover:brightness-112"
 					disabled={!!busy}
 					onClick={() => decide("allow")}
 				>
-					{busy === "allow" ? "…" : t("agents.permission.allow")}
+					<span>{busy === "allow" ? "…" : t("agents.permission.allow")}</span>
+					<kbd className="rounded bg-black/20 px-1 text-[10px] font-semibold opacity-80">Y</kbd>
 				</button>
 				{request.always && (
 					<button
 						type="button"
-						className="h-7 rounded-[14px] px-3.5 text-[12px] font-bold transition-[filter,background] duration-150 disabled:opacity-55 bg-white/10 text-text enabled:hover:bg-white/18"
+						className="inline-flex h-7 items-center gap-1.5 rounded-[14px] px-3 text-[12px] font-bold transition-[filter,background] duration-150 disabled:opacity-55 bg-white/10 text-text enabled:hover:bg-white/18"
 						disabled={!!busy}
 						title={t("agents.permission.alwaysTitle", { rule: request.always })}
 						onClick={() => decide("always")}
 					>
-						{busy === "always" ? "…" : t("agents.permission.always")}
+						<span>{busy === "always" ? "…" : t("agents.permission.always")}</span>
+						<kbd className="rounded bg-white/12 px-1 text-[10px] font-semibold opacity-75">A</kbd>
 					</button>
 				)}
 				<button
 					type="button"
-					className="h-7 rounded-[14px] px-3.5 text-[12px] font-bold transition-[filter,background] duration-150 disabled:opacity-55 text-[#ff453a] enabled:hover:bg-[rgba(255,69,58,0.14)]"
+					className="inline-flex h-7 items-center gap-1.5 rounded-[14px] px-3 text-[12px] font-bold transition-[filter,background] duration-150 disabled:opacity-55 text-[#ff453a] enabled:hover:bg-[rgba(255,69,58,0.14)]"
 					disabled={!!busy}
 					onClick={() => decide("deny")}
 				>
-					{busy === "deny" ? "…" : t("agents.permission.deny")}
+					<span>{busy === "deny" ? "…" : t("agents.permission.deny")}</span>
+					<kbd className="rounded bg-[#ff453a]/15 px-1 text-[10px] font-semibold opacity-85">N</kbd>
 				</button>
 				{error ? (
 					<span className="ml-auto truncate text-[11px] text-[#ff453a]">{error}</span>

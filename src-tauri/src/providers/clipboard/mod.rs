@@ -176,7 +176,15 @@ impl Ctx {
         entry.view.copied_at = now_ms();
         entry.view.quiet = quiet;
 
-        let mut entries = self.entries.lock().unwrap();
+        let max_items = self
+            .hub
+            .app()
+            .try_state::<Settings>()
+            .and_then(|s| s.get("clipboard.historyLimit"))
+            .and_then(|v| v.as_u64())
+            .map(|n| (n as usize).clamp(5, 200))
+            .unwrap_or(MAX_ITEMS);
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.insert(0, entry);
         let mut pictures = 0;
         let mut kept = Vec::with_capacity(entries.len());
@@ -188,7 +196,7 @@ impl Ctx {
             }
             let is_picture = matches!(e.content, Content::Picture { .. });
             pictures += is_picture as usize;
-            if unpinned < MAX_ITEMS && (!is_picture || pictures <= MAX_PICTURES) {
+            if unpinned < max_items && (!is_picture || pictures <= MAX_PICTURES) {
                 unpinned += 1;
                 kept.push(e);
             } else {
@@ -355,12 +363,17 @@ impl Ctx {
             return Ok(vec![saved.to_string_lossy().to_string()]);
         }
         std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        let name = format!(
-            "{} {}.png",
+        let base = format!(
+            "{} {}",
             i18n::t(self.hub.app(), "clipboard.fileName"),
             chrono::Local::now().format("%Y-%m-%d %H.%M.%S")
         );
-        let target = folder.join(name);
+        let mut target = folder.join(format!("{base}.png"));
+        let mut suffix = 1u32;
+        while target.exists() {
+            target = folder.join(format!("{base} ({suffix}).png"));
+            suffix += 1;
+        }
         std::fs::copy(&picture, &target).map_err(|e| e.to_string())?;
         Ok(vec![target.to_string_lossy().to_string()])
     }

@@ -230,15 +230,6 @@ export function AppearancePage({ values }: { values: Record<string, unknown> }) 
 				</Row>
 				<ToggleRow def={appearanceSettings.animate} value={readSetting(values, appearanceSettings.animate)} />
 				<ToggleRow def={appearanceSettings.glow} value={readSetting(values, appearanceSettings.glow)} />
-				{glassSupported && (
-					<Row label={t("appearance.glass.label")} desc={t("appearance.glass.desc")}>
-						<Segmented
-							options={GLASS_LEVELS.map((level) => ({ value: level, label: t(`appearance.glass.${level}`) }))}
-							value={glassLevel(readSetting(values, appearanceSettings.glass))}
-							onChange={(level) => setSetting(appearanceSettings.glass, level)}
-						/>
-					</Row>
-				)}
 				<ToggleRow def={appearanceSettings.idleClock} value={readSetting(values, appearanceSettings.idleClock)} />
 				<Row
 					label={t("appearance.tabsPosition.label")}
@@ -257,6 +248,15 @@ export function AppearancePage({ values }: { values: Record<string, unknown> }) 
 			</motion.section>
 
 			<Card>
+				{glassSupported && (
+					<Row label={t("appearance.glass.label")} desc={t("appearance.glass.desc")}>
+						<Segmented
+							options={GLASS_LEVELS.map((level) => ({ value: level, label: t(`appearance.glass.${level}`) }))}
+							value={glassLevel(readSetting(values, appearanceSettings.glass))}
+							onChange={(level) => setSetting(appearanceSettings.glass, level)}
+						/>
+					</Row>
+				)}
 				<SliderRow
 					def={appearanceSettings.scale}
 					value={readSetting(values, appearanceSettings.scale)}

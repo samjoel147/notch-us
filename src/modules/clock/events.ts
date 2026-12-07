@@ -60,15 +60,20 @@ const reminderEnd = (e: CalEvent) => Math.min(e.start + GRACE_MS, Math.max(e.end
  * which go away after `HOLD_MS` and leave the island free until the next one.
  */
 export function dueReminder(events: CalEvent[], now: number, leadsOf: LeadsOf): DueReminder | undefined {
+	let best: DueReminder | undefined;
 	for (const event of events) {
 		if (event.allDay || now >= reminderEnd(event)) continue;
 		const fired = leadsOf(event).filter((m) => {
 			const at = event.start - m * 60_000;
 			return at <= now && (m * 60_000 <= HOLD_MS || now < at + HOLD_MS);
 		});
-		if (fired.length) return { event, lead: Math.min(...fired) };
+		if (!fired.length) continue;
+		const lead = Math.min(...fired);
+		if (!best || lead < best.lead || (lead === best.lead && event.start < best.event.start)) {
+			best = { event, lead };
+		}
 	}
-	return undefined;
+	return best;
 }
 
 /** A reminder of a timed event goes off within `withinMs`, to know when to start ticking. */

@@ -1,6 +1,7 @@
 //! HTTP for the marketplace (indexes, packages) and for plugins' `net.fetch`.
 
 use std::collections::BTreeMap;
+use std::net::{IpAddr, ToSocketAddrs};
 use std::time::Duration;
 
 use base64::Engine;
@@ -15,20 +16,103 @@ const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FETCH_BYTES: u64 = 10 * 1024 * 1024;
 const USER_AGENT: &str = concat!("IslandForWindows/", env!("CARGO_PKG_VERSION"));
 
+fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_loopback()
+                && !v4.is_private()
+                && !v4.is_link_local()
+                && !v4.is_unspecified()
+                && !v4.is_multicast()
+                && !v4.is_broadcast()
+                && !v4.is_documentation()
+        }
+        IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && !is_unique_local
+                && !is_link_local
+        }
+    }
+}
+
+fn check_public_url(url: &url::Url) -> Result<(), String> {
+    if url.scheme() != "https" {
+        return Err("only https requests".into());
+    }
+    let host = url.host_str().ok_or("no host")?;
+    let port = url.port_or_known_default().unwrap_or(443);
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        if !is_public_ip(ip) {
+            return Err("requests to private or local addresses aren't allowed".into());
+        }
+        return Ok(());
+    }
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("{host}: {e}"))?;
+    let mut any = false;
+    for addr in addrs {
+        any = true;
+        if !is_public_ip(addr.ip()) {
+            return Err("requests to private or local addresses aren't allowed".into());
+        }
+    }
+    if !any {
+        return Err(format!("{host}: could not resolve"));
+    }
+    Ok(())
+}
+
 fn marketplace_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(true)
+        .http_status_as_error(false)
+        .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(30)))
         .user_agent(USER_AGENT)
         .build()
         .into()
 }
 
+fn marketplace_get(raw_url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let agent = marketplace_agent();
+    let mut current = url::Url::parse(raw_url).map_err(|e| format!("{raw_url}: {e}"))?;
+    for _ in 0..=5 {
+        check_public_url(&current)?;
+        let res = agent
+            .get(current.as_str())
+            .call()
+            .map_err(|e| format!("{current}: {e}"))?;
+        let status = res.status().as_u16();
+        if (300..400).contains(&status) {
+            let loc = res
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| format!("{current}: redirect without location"))?;
+            current = current
+                .join(loc)
+                .map_err(|e| format!("{current}: bad redirect {loc}: {e}"))?;
+            continue;
+        }
+        if status >= 400 {
+            return Err(format!("{current}: HTTP {status}"));
+        }
+        return Ok(res);
+    }
+    Err(format!("{raw_url}: too many redirects"))
+}
+
 pub fn fetch_index(source: &Source) -> Result<Index, String> {
-    let mut res = marketplace_agent()
-        .get(&source.index_url)
-        .call()
-        .map_err(|e| format!("{}: {e}", source.index_url))?;
+    let mut res = marketplace_get(&source.index_url)?;
     let text = res
         .body_mut()
         .with_config()
@@ -39,10 +123,7 @@ pub fn fetch_index(source: &Source) -> Result<Index, String> {
 }
 
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
-    let mut res = marketplace_agent()
-        .get(url)
-        .call()
-        .map_err(|e| format!("{url}: {e}"))?;
+    let mut res = marketplace_get(url)?;
     res.body_mut()
         .with_config()
         .limit(MAX_PACKAGE_BYTES)
@@ -94,6 +175,7 @@ pub fn plugin_fetch(granted: &[Permission], req: FetchRequest) -> Result<FetchRe
     if !allows_host(granted, host, url.port()) {
         return Err(format!("permission 'network:{host}' wasn't granted"));
     }
+    check_public_url(&url)?;
     let method = req.method.as_deref().unwrap_or("GET").to_ascii_uppercase();
     let mut builder = ureq::http::Request::builder()
         .method(method.as_str())
@@ -140,4 +222,23 @@ pub fn plugin_fetch(granted: &[Permission], req: FetchRequest) -> Result<FetchRe
         headers,
         body: BASE64.encode(bytes),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_private_and_loopback_ips() {
+        assert!(!is_public_ip("127.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("10.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("172.16.0.1".parse().unwrap()));
+        assert!(!is_public_ip("192.168.1.1".parse().unwrap()));
+        assert!(!is_public_ip("169.254.169.254".parse().unwrap()));
+        assert!(!is_public_ip("::1".parse().unwrap()));
+        assert!(!is_public_ip("fe80::1".parse().unwrap()));
+        assert!(!is_public_ip("fc00::1".parse().unwrap()));
+        assert!(is_public_ip("8.8.8.8".parse().unwrap()));
+        assert!(is_public_ip("1.1.1.1".parse().unwrap()));
+    }
 }

@@ -1,6 +1,6 @@
 import { MusicIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useMusicTheme } from "../themes/theme.provider";
 
 function toGlowRgba(color: string | undefined, alpha = 0.35): string {
@@ -17,7 +17,7 @@ function toGlowRgba(color: string | undefined, alpha = 0.35): string {
 	return color;
 }
 
-/** Album art with optical glass sheen, theme-aware atmosphere, and specular rim. */
+/** Album art with optical glass sheen, Sonora bass breathing, vinyl disc mode, and specular rim. */
 export function Artwork({
 	src,
 	size,
@@ -25,6 +25,9 @@ export function Artwork({
 	trackKey,
 	glow,
 	badge,
+	vinyl = false,
+	playing = false,
+	reactive = false,
 }: {
 	src: string | null | undefined;
 	size: number;
@@ -32,8 +35,17 @@ export function Artwork({
 	trackKey?: string;
 	glow?: string;
 	badge?: ReactNode;
+	vinyl?: boolean;
+	playing?: boolean;
+	reactive?: boolean;
 }) {
 	const theme = useMusicTheme();
+	const [broken, setBroken] = useState(false);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset broken state when src changes
+	useEffect(() => {
+		setBroken(false);
+	}, [src]);
 
 	const shadow = glow
 		? theme.mode === "light"
@@ -42,30 +54,64 @@ export function Artwork({
 		: theme.artworkShadow;
 
 	return (
-		<div className="relative flex-none select-none">
+		<div
+			className="relative flex-none select-none transition-transform duration-150 ease-out"
+			style={reactive ? { transform: "scale(calc(1 + var(--sonora-bass, 0) * 0.038))" } : undefined}
+		>
 			<div
 				className="group/art relative overflow-hidden transition-all duration-500 ease-[ease]"
 				style={{
 					width: size,
 					height: size,
-					borderRadius: radius,
+					borderRadius: vinyl ? size / 2 : radius,
 					backgroundColor: theme.mode === "light" ? "#f4f4f6" : "#0d0d16",
 					boxShadow: shadow,
 				}}
 			>
-				<AnimatePresence initial={false}>
+				<AnimatePresence mode="popLayout" initial={false}>
 					<motion.div
 						key={trackKey ?? src ?? "none"}
 						className="absolute inset-0 grid place-items-center bg-cover bg-center text-text-faint"
-						initial={{ opacity: 0, scale: 1.15, filter: "blur(4px)" }}
+						initial={{ opacity: 0, scale: 0.88, filter: "blur(6px)" }}
 						animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
-						exit={{ opacity: 0 }}
-						transition={{ duration: 0.35, ease: [0.2, 0.9, 0.3, 1] }}
-						style={src ? { backgroundImage: `url("${src}")` } : undefined}
+						exit={{ opacity: 0, scale: 0.84, filter: "blur(6px)" }}
+						transition={{ duration: 0.42, ease: [0.2, 0.9, 0.3, 1] }}
+						style={
+							vinyl
+								? {
+										animation: "spin 8s linear infinite",
+										animationPlayState: playing ? "running" : "paused",
+									}
+								: undefined
+						}
 					>
-						{!src && <MusicIcon size={size * 0.45} />}
+						{src && !broken ? (
+							<img
+								src={src}
+								alt=""
+								draggable={false}
+								onError={() => setBroken(true)}
+								className="size-full object-cover"
+							/>
+						) : (
+							<MusicIcon size={size * 0.45} />
+						)}
 					</motion.div>
 				</AnimatePresence>
+
+				{/* Vinyl groove ring + center spindle */}
+				{vinyl && (
+					<>
+						<div
+							className="pointer-events-none absolute inset-1 rounded-full border border-white/15"
+							style={{
+								background:
+									"repeating-radial-gradient(circle at center, transparent 0px, transparent 4px, rgba(0,0,0,0.16) 5px, transparent 6px)",
+							}}
+						/>
+						<div className="pointer-events-none absolute top-1/2 left-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-island border border-white/35 shadow-inner" />
+					</>
+				)}
 
 				{/* Optical glass sheen reflection layer */}
 				<div

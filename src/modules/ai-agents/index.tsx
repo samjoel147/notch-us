@@ -21,11 +21,10 @@ import { AgentsPanel } from "./common/components/AgentsPanel";
 import { AgentsSettings } from "./common/components/AgentsSettings";
 import { StatusGlyph } from "./common/components/StatusGlyph";
 import { useNow } from "./common/format";
-import { pickPrimary } from "./common/primary";
 import type { AgentDefinition, AgentSessionRef, AgentStatus } from "./common/types";
 import { agentSettings } from "./settings";
 
-const agents: AgentDefinition[] = [claudeAgent, codexAgent, antigravityAgent];
+const agents: AgentDefinition[] = [antigravityAgent, claudeAgent, codexAgent];
 
 /** How long a finished turn keeps the island's attention. */
 const DONE_VISIBLE_MS = 8_000;
@@ -60,7 +59,7 @@ export const aiAgentsModule: IslandModule = {
 		// Static list → stable hook order.
 		// biome-ignore lint/correctness/useHookAtTopLevel: the agent list is static, so the hook order is stable
 		const all = agents.map((a) => a.useAgent());
-		// Agents not on this computer stay out of sight (Claude is always shown).
+		// Agents not on this computer stay out of sight (Antigravity is always shown).
 		const shown = agents.flatMap((agent, i) => (i === 0 || all[i].available ? [{ agent, snapshot: all[i] }] : []));
 		const visible = shown.map((s) => s.agent);
 		const snapshots = shown.map((s) => s.snapshot);
@@ -85,7 +84,6 @@ export const aiAgentsModule: IslandModule = {
 			.filter((s) => s.session.status !== "idle" || now - s.session.lastEventAt < RECENT_MS)
 			.slice(0, 4);
 
-		const primary = pickPrimary(visible, snapshots);
 		const asking = sessions.some((s) => s.session.permission && s.agent.decide);
 
 		return {
@@ -93,7 +91,13 @@ export const aiAgentsModule: IslandModule = {
 			priority: hot ? PRIORITY[hot.session.status] : 0,
 			// A permission to answer: opening the island goes straight to it.
 			attention: asking,
-			icon: <StatusGlyph agent={hot?.agent ?? primary} status={hot?.session.status ?? "idle"} size={18} />,
+			icon: (
+				<StatusGlyph
+					agent={visible.some((a) => a.id === "antigravity") ? antigravityAgent : (hot?.agent ?? antigravityAgent)}
+					status={hot?.session.status ?? "idle"}
+					size={18}
+				/>
+			),
 			compact: hot && {
 				left: <AgentCompactLeft hot={hot} busyCount={busyCount} />,
 				right: <AgentCompactRight hot={hot} />,

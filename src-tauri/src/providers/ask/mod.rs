@@ -90,6 +90,8 @@ struct Ctx {
     child: Mutex<Option<Child>>,
     /// The ask page is on screen: no "Claude answered" alert needed.
     viewing: Mutex<bool>,
+    ollama_cancel: std::sync::atomic::AtomicBool,
+    generation: std::sync::atomic::AtomicU64,
 }
 
 impl Ctx {
@@ -143,6 +145,8 @@ impl Provider for AskProvider {
             session_id: Mutex::default(),
             child: Mutex::default(),
             viewing: Mutex::default(),
+            ollama_cancel: std::sync::atomic::AtomicBool::new(false),
+            generation: std::sync::atomic::AtomicU64::new(0),
         });
         *self.ctx.lock().unwrap() = Some(ctx.clone());
         ctx.publish();
@@ -158,12 +162,15 @@ impl Provider for AskProvider {
             }
             "cancel" => cancel(&ctx),
             "new" => {
+                ctx.generation
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 cancel(&ctx);
-                *ctx.session_id.lock().unwrap() = None;
+                *ctx.session_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 ctx.update(|s| {
                     s.messages.clear();
                     s.unread = false;
                     s.status = None;
+                    s.running = false;
                 });
             }
             "viewing" => {
@@ -252,9 +259,15 @@ fn send(ctx: &Arc<Ctx>, text: String, attachments: Vec<Attachment>) {
     if prompt.is_empty() && attachments.is_empty() {
         return;
     }
-    if ctx.state.lock().unwrap().running {
-        return;
+    {
+        let mut s = ctx.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.running {
+            return;
+        }
+        s.running = true;
     }
+    ctx.ollama_cancel
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     if prompt.is_empty() {
         let key = if attachments.iter().any(|a| a.is_image) {
             "ask.defaultImage"
@@ -573,12 +586,25 @@ fn fail(ctx: &Ctx, message: String) {
             reply.text = message;
             reply.error = true;
         }
+        s.running = false;
+        s.status = None;
     });
 }
 
 fn cancel(ctx: &Ctx) {
-    if let Some(child) = ctx.child.lock().unwrap().as_mut() {
+    ctx.ollama_cancel
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let killed = if let Some(child) = ctx.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         let _ = child.kill();
+        true
+    } else {
+        false
+    };
+    if !killed {
+        ctx.update(|s| {
+            s.running = false;
+            s.status = None;
+        });
     }
 }
 
@@ -588,6 +614,10 @@ fn build_input(prompt: &str, attachments: &[Attachment]) -> Result<String, Strin
     for a in attachments.iter().filter(|a| a.is_image) {
         let path = Path::new(&a.path);
         let media = image_media_type(path).ok_or_else(|| format!("{}: not an image", a.name))?;
+        let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", a.name))?;
+        if meta.len() > MAX_IMAGE_BYTES {
+            return Err(format!("{}: image is too large", a.name));
+        }
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", a.name))?;
         let data = base64::engine::general_purpose::STANDARD.encode(bytes);
         content.push(json!({ "type": "image", "source": { "type": "base64", "media_type": media, "data": data } }));
@@ -714,11 +744,17 @@ fn send_ollama(
         });
     });
 
+    let chat_gen = ctx.generation.load(std::sync::atomic::Ordering::SeqCst);
     let reader = BufReader::new(response.body_mut().as_reader());
     let mut last_published = Instant::now();
     let mut full_text = String::new();
 
     for line in reader.lines() {
+        if ctx.ollama_cancel.load(std::sync::atomic::Ordering::SeqCst)
+            || ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen
+        {
+            break;
+        }
         let Ok(line) = line else { break };
         let line = line.trim();
         if line.is_empty() {
@@ -730,6 +766,9 @@ fn send_ollama(
                 if last_published.elapsed() >= PUBLISH_EVERY {
                     let text = full_text.clone();
                     ctx.update(|s| {
+                        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+                            return;
+                        }
                         if let Some(reply) = s.messages.last_mut() {
                             reply.text = text;
                         }
@@ -747,13 +786,17 @@ fn send_ollama(
         }
     }
 
+    if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+        return Ok(());
+    }
+
     ctx.update(|s| {
         if let Some(reply) = s.messages.last_mut() {
             reply.text = full_text.clone();
         }
         s.running = false;
         s.status = None;
-        s.unread = !*ctx.viewing.lock().unwrap();
+        s.unread = !*ctx.viewing.lock().unwrap_or_else(|e| e.into_inner());
     });
 
     if !*ctx.viewing.lock().unwrap() && let Some(activities) = activities::handle() {

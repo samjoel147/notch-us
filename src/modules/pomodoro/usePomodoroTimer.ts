@@ -65,6 +65,9 @@ function playChime() {
 		osc2.start(now);
 		osc1.stop(now + 1.2);
 		osc2.stop(now + 1.2);
+		osc2.onended = () => {
+			ctx.close().catch(() => {});
+		};
 	} catch {
 		// Guard against browser autoplay policy restrictions
 	}

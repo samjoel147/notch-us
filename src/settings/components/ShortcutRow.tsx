@@ -1,5 +1,5 @@
 import { XIcon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { IconButton } from "../../components/ui/button";
 import { Row } from "../../components/ui/card";
 import { providerAction, useProvider } from "../../core/bridge";
@@ -46,6 +46,8 @@ export function ShortcutRow({
 	const [recording, setRecording] = useState(false);
 	const [held, setHeld] = useState<string[]>([]);
 	const [error, setError] = useState<string | null>(null);
+	const latestRef = useRef({ def, values, t, modules });
+	latestRef.current = { def, values, t, modules };
 
 	useEffect(() => {
 		if (!recording) return;
@@ -59,19 +61,20 @@ export function ShortcutRow({
 			if (e.code === "Escape" && !modifiersOf(e).length) return stop();
 			const combo = comboOf(e);
 			if (!combo) return setHeld(modifiersOf(e));
-			const other = shortcutStateIds(values).find(
-				(o) => o !== id && (readSetting(values, shortcutSetting(o)) ?? shortcutSetting(o).fallback) === combo,
+			const { def: curDef, values: curValues, t: curT, modules: curModules } = latestRef.current;
+			const other = shortcutStateIds(curValues).find(
+				(o) => o !== id && (readSetting(curValues, shortcutSetting(o)) ?? shortcutSetting(o).fallback) === combo,
 			);
 			if (other)
 				setError(
-					t("shortcuts.duplicate", {
+					curT("shortcuts.duplicate", {
 						keys: showKeys(combo),
-						action: actionName(other, modules, t),
+						action: actionName(other, curModules, curT),
 					}),
 				);
 			else {
 				setError(null);
-				setSetting(def, combo);
+				setSetting(curDef, combo);
 			}
 			stop();
 		};
@@ -85,7 +88,7 @@ export function ShortcutRow({
 			setHeld([]);
 			providerAction(SHORTCUTS_PROVIDER, "resume");
 		};
-	}, [recording, id, def, values, t, modules]);
+	}, [recording, id]);
 
 	const keys = chosen ?? (def.fallback || null);
 	const label = recording

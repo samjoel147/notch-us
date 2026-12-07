@@ -373,9 +373,15 @@ fn feed_id(url: &str) -> String {
 }
 
 pub fn local_midnight_ms(date: NaiveDate) -> u64 {
-    date.and_hms_opt(0, 0, 0)
-        .and_then(|dt| Local.from_local_datetime(&dt).earliest())
-        .map_or(0, |dt| dt.timestamp_millis().max(0) as u64)
+    for hour in 0..4 {
+        if let Some(dt) = date
+            .and_hms_opt(hour, 0, 0)
+            .and_then(|dt| Local.from_local_datetime(&dt).earliest())
+        {
+            return dt.timestamp_millis().max(0) as u64;
+        }
+    }
+    0
 }
 
 /// First day of last month to the first day of the month three months ahead.
@@ -493,6 +499,9 @@ impl Worker {
                             match session.events(&c.id, &info.key, &c.default_reminders, from, to) {
                                 Ok(found) => events.extend(found),
                                 Err(e) => {
+                                    if e == Error::Unauthorized {
+                                        self.state.google.error = Some(e.code());
+                                    }
                                     info.error = Some(e.code());
                                     keep(&info.key, &mut events);
                                 }

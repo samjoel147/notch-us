@@ -147,15 +147,29 @@ impl Provider for NotificationsProvider {
                 let protocol = payload.get("protocol").and_then(|v| v.as_str());
 
                 if let Some(proto) = protocol {
-                    if !proto.is_empty() {
-                        crate::settings::open_url(proto);
+                    if !proto.is_empty()
+                        && let Ok(parsed) = url::Url::parse(proto)
+                        && matches!(parsed.scheme(), "http" | "https" | "mailto")
+                    {
+                        crate::settings::open_url(parsed.as_str());
                     }
                 } else if !aumid.is_empty() {
                     open_app(aumid);
                 }
 
-                if let Some(id) = id {
-                    ctx.state.lock().unwrap().items.retain(|i| i.id != id);
+                let auto_dismiss = ctx
+                    .hub
+                    .app()
+                    .try_state::<crate::settings::Settings>()
+                    .and_then(|s| s.get("notifications.autoDismissOnReply"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                if auto_dismiss && let Some(id) = id {
+                    ctx.state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .items
+                        .retain(|i| i.id != id);
                     if let Some(a) = activities::handle() {
                         a.remove(&activity_id(id));
                     }
@@ -192,11 +206,17 @@ impl Provider for NotificationsProvider {
 }
 
 fn run(ctx: Arc<Ctx>) {
-    let access = request_access();
-    ctx.state.lock().unwrap().access = access;
-    ctx.publish();
-    if access != Access::Allowed {
-        return;
+    loop {
+        let access = request_access();
+        ctx.state.lock().unwrap_or_else(|e| e.into_inner()).access = access;
+        ctx.publish();
+        if access == Access::Allowed {
+            break;
+        }
+        if access == Access::NoIdentity {
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(10));
     }
     let Ok(listener) = UserNotificationListener::Current() else {
         return;
@@ -362,20 +382,46 @@ fn read_item(n: &UserNotification, logos: &mut HashMap<String, Option<String>>) 
 }
 
 fn show(ctx: &Ctx, item: Item) {
+    let settings = ctx.hub.app().try_state::<crate::settings::Settings>();
+    let dnd = settings
+        .as_ref()
+        .and_then(|s| s.get("notifications.doNotDisturb"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let privacy = settings
+        .as_ref()
+        .and_then(|s| s.get("notifications.privacyMode"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let stored = if privacy {
+        Item {
+            body: None,
+            ..item.clone()
+        }
+    } else {
+        item.clone()
+    };
     {
-        let mut state = ctx.state.lock().unwrap();
-        state.items.insert(0, item.clone());
+        let mut state = ctx.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.items.insert(0, stored);
         state.items.truncate(MAX_HISTORY);
     }
     ctx.publish();
 
+    if dnd {
+        return;
+    }
     let Some(activities) = activities::handle() else {
         return;
     };
     let mut alert = Activity::alert(activity_id(item.id), "notification", Duration::from_secs(6));
     alert.caption = (!item.app.is_empty()).then(|| item.app.clone());
-    alert.title = item.title;
-    alert.subtitle = item.body;
+    alert.title = if privacy && !item.app.is_empty() {
+        item.app.clone()
+    } else {
+        item.title
+    };
+    alert.subtitle = if privacy { None } else { item.body };
     alert.image = item.logo;
     alert.icon = Some("bell".into());
     alert.color = Some(BLUE.into());
@@ -400,7 +446,8 @@ fn open_app(aumid: &str) {
 
 fn read_image(reference: &RandomAccessStreamReference) -> Option<String> {
     let stream = reference.OpenReadAsync().ok()?.join().ok()?;
-    let size = stream.Size().ok()? as u32;
+    let raw_size = stream.Size().ok()?;
+    let size = u32::try_from(raw_size).ok()?;
     if size == 0 || size > 2 * 1024 * 1024 {
         return None;
     }

@@ -40,7 +40,7 @@ pub fn handle<R: Runtime>(
 ) {
     let app = ctx.app_handle().clone();
     // Hashing files is quick, but not for the webview's thread.
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let path = request.uri().path().to_string();
         let response = if request.method() != "GET" {
             plain(StatusCode::METHOD_NOT_ALLOWED, "GET only")

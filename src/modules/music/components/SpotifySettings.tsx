@@ -9,6 +9,7 @@ import { MUSIC_PROVIDER } from "../hooks/useMusic";
 import type { GlassMaterialId } from "../materials/material.types";
 import { type GlowIntensity, musicSettings, type VisualizerStyle } from "../settings";
 import type { MusicThemeId } from "../themes/theme.types";
+import type { AmbientSceneId } from "../visuals/SonoraEngine";
 
 const DASHBOARD_URL = "https://developer.spotify.com/dashboard";
 /** Must match `REDIRECT` in `src-tauri/src/providers/music/spotify.rs`. */
@@ -79,6 +80,7 @@ export function SpotifySettings() {
 
 	const material = useSetting(musicSettings.material);
 	const theme = useSetting(musicSettings.theme);
+	const ambientScene = (useSetting(musicSettings.ambientScene) || "aurora") as AmbientSceneId;
 	const visualizerStyle = useSetting(musicSettings.visualizerStyle) || "bars";
 	const glowIntensity = useSetting(musicSettings.glowIntensity) || "vibrant";
 
@@ -159,6 +161,25 @@ export function SpotifySettings() {
 							</button>
 						);
 					})}
+				</div>
+
+				<div className="mt-3">
+					<Row
+						label="Sonora Ambient Scene"
+						desc="Choose the atmospheric rendering personality for the Living Album Universe."
+					>
+						<Segmented
+							options={[
+								{ value: "aurora", label: "Aurora" },
+								{ value: "nebula", label: "Nebula" },
+								{ value: "ocean", label: "Ocean" },
+								{ value: "pulse", label: "Pulse" },
+								{ value: "minimal", label: "Minimal" },
+							]}
+							value={ambientScene}
+							onChange={(v) => setSetting(musicSettings.ambientScene, v as AmbientSceneId)}
+						/>
+					</Row>
 				</div>
 
 				<div className="mt-3">

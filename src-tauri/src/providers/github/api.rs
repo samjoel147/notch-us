@@ -84,17 +84,16 @@ fn get(path: &str, query: &[(&str, &str)], token: Option<&str>) -> Result<Value,
         401 => return Err(Error::Unauthorized),
         404 | 422 => return Err(Error::NotFound),
         403 | 429 => {
-            let until = header("retry-after")
-                .map(|secs| now_ms() + secs * 1000)
-                .or_else(|| {
-                    let exhausted = header("x-ratelimit-remaining") == Some(0);
-                    header("x-ratelimit-reset")
-                        .filter(|_| exhausted)
-                        .map(|secs| secs * 1000)
-                })
-                // Secondary limits don't always say when; back off a minute.
-                .unwrap_or_else(|| now_ms() + 60_000);
-            return Err(Error::RateLimited(until));
+            let retry = header("retry-after").map(|secs| now_ms() + secs * 1000);
+            let exhausted = header("x-ratelimit-remaining") == Some(0);
+            let reset = header("x-ratelimit-reset")
+                .filter(|_| exhausted)
+                .map(|secs| secs * 1000);
+            if status == 429 || retry.is_some() || exhausted {
+                let until = retry.or(reset).unwrap_or_else(|| now_ms() + 60_000);
+                return Err(Error::RateLimited(until));
+            }
+            return Err(Error::Unauthorized);
         }
         _ => return Err(Error::Http),
     }

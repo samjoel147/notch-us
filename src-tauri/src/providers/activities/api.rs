@@ -42,6 +42,14 @@ pub fn serve(activities: Activities) {
     activities.set_api_port(Some(port));
 
     for mut req in server.incoming_requests() {
+        if req
+            .headers()
+            .iter()
+            .any(|h| h.field.equiv("Origin") || h.field.equiv("Referer"))
+        {
+            respond(req, 403, Some(json!({ "error": "cross-origin requests are forbidden" })));
+            continue;
+        }
         let mut body = String::new();
         let _ = req.as_reader().take(MAX_BODY).read_to_string(&mut body);
         let (status, payload) = route(&activities, &req, &body);
@@ -230,9 +238,12 @@ fn is_hex_color(c: &str) -> bool {
 }
 
 fn random_id() -> String {
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!(
-        "{:08x}",
-        (now_ms() as u32) ^ std::process::id().rotate_left(16)
+        "{:08x}{:04x}",
+        (now_ms() as u32) ^ std::process::id().rotate_left(16),
+        seq & 0xffff
     )
 }
 

@@ -101,9 +101,14 @@ pub fn hold(ctx: &Ctx, v: &Value, request: Request) -> Option<Request> {
         .as_str()
         .filter(|id| !id.is_empty())
         .map(str::to_string);
-    let id = tool_use_id
-        .clone()
-        .unwrap_or_else(|| format!("{session_id}:{}", now_ms()));
+    static PERM_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = tool_use_id.clone().unwrap_or_else(|| {
+        format!(
+            "{session_id}:{}:{}",
+            now_ms(),
+            PERM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )
+    });
     let suggestions = v["permission_suggestions"].clone();
     let pending = Pending {
         view: PermissionView {
@@ -299,11 +304,10 @@ fn result_in(jsonl: &str, tool_use_id: &str) -> bool {
 
 /// The id of the latest `tool_use` of `tool` with these arguments.
 fn tool_use_in(jsonl: &str, tool: &str, input: &Value) -> Option<String> {
-    let name = format!("\"name\":\"{tool}\"");
     jsonl
         .lines()
         .rev()
-        .filter(|l| l.contains("\"tool_use\"") && l.contains(&name))
+        .filter(|l| l.contains("tool_use") && l.contains(tool))
         .find_map(|line| {
             let entry: Value = serde_json::from_str(line).ok()?;
             entry["message"]["content"]

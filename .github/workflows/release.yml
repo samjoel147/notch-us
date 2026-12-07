@@ -65,7 +65,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="v$(jq -r .version package.json)"
+          tag="${{ github.ref_name }}"
+          if [ -z "$tag" ] || [ "$tag" = "main" ]; then
+            tag="v$(jq -r .version package.json)"
+          fi
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             prev=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
           else
@@ -105,12 +108,14 @@ jobs:
           # Without it, users paste their own in the settings window.
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tauriScript: bun tauri
           tagName: v__VERSION__
           releaseName: Island for Windows v__VERSION__
           releaseBody: ${{ steps.notes.outputs.body }}
-          uploadUpdaterJson: false
+          uploadUpdaterJson: true
           releaseDraft: false
           prerelease: false
 
@@ -128,7 +133,9 @@ jobs:
           New-Item -ItemType File "$dir/.portable" | Out-Null
           $zip = "Dynamic.Island_${version}_x64-portable.zip"
           Compress-Archive -Path $dir -DestinationPath $zip
-          gh release upload "v$version" $zip --clobber
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag) { $tag = "v$version" }
+          gh release upload $tag $zip --clobber
 
   msix:
     if: ${{ vars.MSIX_IDENTITY_NAME != '' }}

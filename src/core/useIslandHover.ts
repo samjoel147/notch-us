@@ -83,16 +83,28 @@ export function useIslandHover({
 		[transition],
 	);
 
-	const lockHover = useCallback((on: boolean) => {
-		locked.current = on;
-		if (on) window.clearTimeout(timer.current);
-	}, []);
+	const lockHover = useCallback(
+		(on: boolean) => {
+			locked.current = on;
+			if (on) {
+				window.clearTimeout(timer.current);
+				return;
+			}
+			if (holds.current.size > 0) return;
+			if (!pointerInside.current) {
+				if (latest.current.collapseOnLeave) transition(false);
+			} else if (!openRef.current && latest.current.expandOnHover) {
+				transition(true);
+			}
+		},
+		[transition],
+	);
 
 	const keepOpen = useCallback(
 		(on: boolean, reason = "default") => {
 			if (on) holds.current.add(reason);
 			else holds.current.delete(reason);
-			if (holds.current.size > 0) window.clearTimeout(timer.current);
+			if (locked.current || holds.current.size > 0) window.clearTimeout(timer.current);
 			else if (!pointerInside.current) {
 				if (latest.current.collapseOnLeave) transition(false);
 			}

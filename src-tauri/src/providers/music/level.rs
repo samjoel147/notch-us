@@ -27,9 +27,10 @@ const FRAME: Duration = Duration::from_millis(33);
 const RESCAN_EVERY: u32 = 30;
 
 pub fn level_loop(hub: Arc<Hub>, playing: Arc<AtomicBool>) {
-    unsafe {
+    let mut enumerator: Option<IMMDeviceEnumerator> = unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+        CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
+    };
     let mut meters: Vec<IAudioMeterInformation> = Vec::new();
     let mut tick = 0u32;
     loop {
@@ -40,7 +41,13 @@ pub fn level_loop(hub: Arc<Hub>, playing: Arc<AtomicBool>) {
             continue;
         }
         if tick.is_multiple_of(RESCAN_EVERY) {
-            meters = active_session_meters().unwrap_or_default();
+            if enumerator.is_none() {
+                enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() };
+            }
+            meters = enumerator
+                .as_ref()
+                .and_then(|e| active_session_meters(e).ok())
+                .unwrap_or_default();
         }
         tick = tick.wrapping_add(1);
 
@@ -53,11 +60,9 @@ pub fn level_loop(hub: Arc<Hub>, playing: Arc<AtomicBool>) {
     }
 }
 
-fn active_session_meters() -> Result<Vec<IAudioMeterInformation>> {
+fn active_session_meters(enumerator: &IMMDeviceEnumerator) -> Result<Vec<IAudioMeterInformation>> {
     let mut meters = Vec::new();
     unsafe {
-        let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
         let devices = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
         for i in 0..devices.GetCount()? {
             let Ok(device) = devices.Item(i) else {

@@ -1,11 +1,18 @@
 import type { SettingDef } from "../../core/settings";
 import type { GlassMaterialId } from "./materials/material.types";
 import type { MusicThemeId } from "./themes/theme.types";
+import type { AmbientSceneId } from "./visuals/SonoraEngine";
 
 export type VisualizerStyle = "bars" | "wave" | "pulse" | "minimal";
 export type GlowIntensity = "off" | "subtle" | "vibrant" | "immersive";
 
 export const musicSettings = {
+	ambientScene: {
+		key: "music.ambientScene",
+		label: "music.ambientGlow.label",
+		description: "music.ambientGlow.desc",
+		default: "aurora" as AmbientSceneId,
+	} satisfies SettingDef<AmbientSceneId>,
 	material: {
 		key: "music.material.label",
 		label: "music.material.label",

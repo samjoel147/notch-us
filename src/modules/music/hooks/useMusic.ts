@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { providerAction, useProvider } from "../../../core/bridge";
 
 /** Mirrors `MusicState` in `src-tauri/src/providers/music/mod.rs`. */
@@ -70,23 +70,32 @@ export const setVolume = (
 
 export const setAudioDevice = (deviceId: string) => providerAction(MUSIC_PROVIDER, "device", { deviceId });
 
+let sharedLastPlayingAt = 0;
+
 export function useMusic() {
 	const music = useProvider<MusicState>(MUSIC_PROVIDER);
-	const lastPlayingAt = useRef(0);
 	const [, force] = useState(0);
 
-	if (music?.playing) lastPlayingAt.current = Date.now();
+	useEffect(() => {
+		if (music?.playing) {
+			sharedLastPlayingAt = Date.now();
+		} else if (music?.available && sharedLastPlayingAt === 0) {
+			sharedLastPlayingAt = Date.now();
+		}
+	}, [music?.available, music?.playing]);
 
 	// Re-render when the pause grace period runs out.
 	useEffect(() => {
 		if (!music?.available || music.playing) return;
-		const left = PAUSE_GRACE_MS - (Date.now() - lastPlayingAt.current);
+		const anchor = sharedLastPlayingAt || Date.now();
+		const left = PAUSE_GRACE_MS - (Date.now() - anchor);
 		if (left <= 0) return;
 		const t = window.setTimeout(() => force((n) => n + 1), left + 50);
 		return () => window.clearTimeout(t);
 	}, [music?.available, music?.playing]);
 
-	const recentlyPlayed = Date.now() - lastPlayingAt.current < PAUSE_GRACE_MS;
+	const anchor = music?.playing ? Date.now() : sharedLastPlayingAt;
+	const recentlyPlayed = anchor > 0 && Date.now() - anchor < PAUSE_GRACE_MS;
 	const active = !!music?.available && (music.playing || recentlyPlayed);
 	return { music, active };
 }
@@ -94,11 +103,13 @@ export function useMusic() {
 /** Current playback position, extrapolated between backend updates. */
 export function useLivePosition(music: MusicState | undefined) {
 	const [now, setNow] = useState(() => Date.now());
+	// biome-ignore lint/correctness/useExhaustiveDependencies: sync timestamp immediately on backend position updates
 	useEffect(() => {
+		setNow(Date.now());
 		if (!music?.playing) return;
 		const t = window.setInterval(() => setNow(Date.now()), 250);
 		return () => window.clearInterval(t);
-	}, [music?.playing]);
+	}, [music?.playing, music?.positionAt]);
 
 	if (!music) return 0;
 	const elapsed = music.playing ? Math.max(0, now - music.positionAt) : 0;

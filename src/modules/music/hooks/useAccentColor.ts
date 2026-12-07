@@ -1,7 +1,16 @@
 import { useEffect, useState } from "react";
 
 const FALLBACK = "rgb(160, 164, 255)";
+const MAX_CACHE = 32;
 const cache = new Map<string, string>();
+
+function setCached(key: string, value: string) {
+	if (cache.size >= MAX_CACHE) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== undefined) cache.delete(oldest);
+	}
+	cache.set(key, value);
+}
 
 /** Picks a vivid color from the album art to tint the visualizer and glow. */
 export function useAccentColor(src: string | null | undefined) {
@@ -14,10 +23,21 @@ export function useAccentColor(src: string | null | undefined) {
 
 		let cancelled = false;
 		const img = new Image();
+		if (src.startsWith("http://") || src.startsWith("https://")) {
+			img.crossOrigin = "anonymous";
+		}
 		img.onload = () => {
-			const c = extract(img);
-			cache.set(src, c);
+			let c = FALLBACK;
+			try {
+				c = extract(img);
+			} catch {
+				c = FALLBACK;
+			}
+			setCached(src, c);
 			if (!cancelled) setColor(c);
+		};
+		img.onerror = () => {
+			if (!cancelled) setColor(FALLBACK);
 		};
 		img.src = src;
 		return () => {

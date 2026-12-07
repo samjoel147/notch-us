@@ -75,7 +75,11 @@ impl Plugins {
 
     /// Verifies every installed plugin again (startup, after changes).
     fn refresh(&self) {
-        let registry = self.registry.lock().unwrap().clone();
+        let registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let installed_dir = self.installed_dir();
         let loaded = registry
             .installed
@@ -88,11 +92,15 @@ impl Plugins {
                 (id.clone(), Arc::new(loaded))
             })
             .collect();
-        *self.loaded.write().unwrap() = loaded;
+        *self.loaded.write().unwrap_or_else(|e| e.into_inner()) = loaded;
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Loaded>> {
-        self.loaded.read().unwrap().get(id).cloned()
+        self.loaded
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(id)
+            .cloned()
     }
 
     /// Permissions granted to a plugin that loaded; none otherwise.
@@ -113,7 +121,7 @@ impl Plugins {
     pub fn manifests(&self) -> Vec<Manifest> {
         self.loaded
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .filter_map(|p| p.manifest.clone().filter(|_| p.ok()))
             .collect()
@@ -123,7 +131,7 @@ impl Plugins {
         let mut list: Vec<PluginInfo> = self
             .loaded
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .values()
             .map(|p| PluginInfo::from(p.as_ref()))
             .collect();
@@ -398,25 +406,31 @@ fn install(
         }
     };
 
-    // Swap folders: the old version only goes once the new one is in place.
+    // Swap folders: keep `old` until `save(&registry)` succeeds so a save failure can roll back.
     let dest = plugins.installed_dir().join(id);
     let old = plugins
         .root
         .join("staging")
         .join(format!("{id}-old-{}", now_ms()));
     std::fs::create_dir_all(plugins.installed_dir()).map_err(|e| e.to_string())?;
-    if dest.exists() {
-        std::fs::rename(&dest, &old).map_err(|e| e.to_string())?;
+    let had_old = dest.exists();
+    if had_old {
+        std::fs::rename(&dest, &old).map_err(|e| {
+            let _ = std::fs::remove_dir_all(&staging);
+            e.to_string()
+        })?;
     }
     if let Err(e) = std::fs::rename(&staging, &dest) {
-        let _ = std::fs::rename(&old, &dest);
+        let _ = std::fs::remove_dir_all(&staging);
+        if had_old {
+            let _ = std::fs::rename(&old, &dest);
+        }
         return Err(e.to_string());
     }
-    let _ = std::fs::remove_dir_all(&old);
 
     {
-        let mut registry = plugins.registry.lock().unwrap();
-        registry.installed.insert(
+        let mut registry = plugins.registry.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = registry.installed.insert(
             id.to_string(),
             Installed {
                 version: manifest.version.clone(),
@@ -428,7 +442,24 @@ fn install(
                 dev_path: None,
             },
         );
-        plugins.save(&registry)?;
+        if let Err(e) = plugins.save(&registry) {
+            match prev {
+                Some(old_entry) => {
+                    registry.installed.insert(id.to_string(), old_entry);
+                }
+                None => {
+                    registry.installed.remove(id);
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dest);
+            if had_old {
+                let _ = std::fs::rename(&old, &dest);
+            }
+            return Err(e);
+        }
+    }
+    if had_old {
+        let _ = std::fs::remove_dir_all(&old);
     }
     plugins.refresh();
     plugins
@@ -439,12 +470,13 @@ fn install(
 /// Removes a plugin, its files and its storage.
 #[tauri::command]
 pub async fn plugin_uninstall(app: AppHandle, id: String) -> Result<(), String> {
+    manifest::check_plugin_id(&id)?;
     let handle = app.clone();
     blocking(move || {
         let plugins = handle.state::<Plugins>();
-        let _busy = plugins.busy.lock().unwrap();
+        let _busy = plugins.busy.lock().unwrap_or_else(|e| e.into_inner());
         let removed = {
-            let mut registry = plugins.registry.lock().unwrap();
+            let mut registry = plugins.registry.lock().unwrap_or_else(|e| e.into_inner());
             let removed = registry.installed.remove(&id);
             plugins.save(&registry)?;
             removed

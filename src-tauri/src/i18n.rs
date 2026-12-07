@@ -34,7 +34,12 @@ pub struct Locale(Mutex<Option<String>>);
 
 /// Translate `key` in the active locale, falling back to English, then the key.
 pub fn t(app: &AppHandle, key: &str) -> String {
-    let code = app.state::<Locale>().0.lock().unwrap().clone();
+    let code = app
+        .state::<Locale>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     let lookup = |code: &str| {
         LOCALES
             .iter()
@@ -52,7 +57,7 @@ pub fn t(app: &AppHandle, key: &str) -> String {
 #[tauri::command]
 pub fn set_locale(app: AppHandle, locale: State<Locale>, code: String) {
     {
-        let mut current = locale.0.lock().unwrap();
+        let mut current = locale.0.lock().unwrap_or_else(|e| e.into_inner());
         if current.as_deref() == Some(code.as_str()) {
             return;
         }

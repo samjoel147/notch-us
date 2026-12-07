@@ -48,21 +48,32 @@ export function PipApp() {
 	const snapTimer = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		if (!isTauri) return;
+		let cancelled = false;
 		let unlisten: (() => void) | undefined;
 		getCurrentWindow()
 			.onMoved(() => {
 				window.clearTimeout(snapTimer.current);
 				snapTimer.current = window.setTimeout(() => command("pip_snap"), SNAP_AFTER_MS);
 			})
-			.then((fn) => (unlisten = fn));
-		return () => unlisten?.();
+			.then((fn) => {
+				if (cancelled) fn();
+				else unlisten = fn;
+			});
+		return () => {
+			cancelled = true;
+			window.clearTimeout(snapTimer.current);
+			unlisten?.();
+		};
 	}, []);
 
 	const startDrag = (e: MouseEvent) => {
-		if (e.button !== 0 || (e.target as Element).closest("button, [data-seek]")) return;
+		if (e.button !== 0 || (e.target instanceof Element && e.target.closest("button, [data-seek]"))) return;
 		if (isTauri) getCurrentWindow().startDragging();
 	};
-	const onWheel = (e: WheelEvent) => command("pip_resize", { delta: -Math.sign(e.deltaY) * 32 });
+	const onWheel = (e: WheelEvent) => {
+		if (!e.deltaY) return;
+		command("pip_resize", { delta: -Math.sign(e.deltaY) * 32 });
+	};
 
 	const progress = music?.durationMs ? position / music.durationMs : 0;
 
@@ -95,8 +106,8 @@ export function PipApp() {
 						type="button"
 						className="grid size-7 flex-none cursor-pointer place-items-center rounded-full text-[13px] text-white hover:bg-white/16"
 						title={t("music.backToIsland")}
-						onClick={() => {
-							emit(PIP_RETURN_EVENT);
+						onClick={async () => {
+							await emit(PIP_RETURN_EVENT);
 							closePip();
 						}}
 					>

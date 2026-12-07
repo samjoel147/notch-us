@@ -1,4 +1,4 @@
-import { MusicIcon } from "lucide-react";
+import { MusicIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { Marquee } from "../../../components/Marquee";
@@ -57,6 +57,18 @@ function CompactLeftContent({
 
 	return (
 		<div className="relative flex items-center gap-2.5 min-w-0 transition-colors duration-200">
+			{/* Track-change shimmer sweep */}
+			<motion.div
+				key={`shimmer:${music.title}|${music.artist}`}
+				className="pointer-events-none absolute -inset-x-3 -inset-y-1 -z-10 rounded-full"
+				style={{
+					background: `linear-gradient(90deg, transparent 0%, ${provider.brandColor}35 50%, transparent 100%)`,
+				}}
+				initial={{ x: "-60%", opacity: 0.9 }}
+				animate={{ x: "110%", opacity: 0 }}
+				transition={{ duration: 0.9, ease: "easeOut" }}
+				aria-hidden="true"
+			/>
 			{/* Mini Fluid Splash Echo */}
 			<div
 				className="pointer-events-none absolute -inset-1.5 -z-10 rounded-full opacity-35 transition-all duration-700"
@@ -66,14 +78,27 @@ function CompactLeftContent({
 				}}
 				aria-hidden="true"
 			/>
-			<div className="relative flex-none">
+			<button
+				type="button"
+				data-no-drag
+				className="group/compactart relative flex-none cursor-pointer rounded-[9px]"
+				title={music.playing ? "Pause" : "Play"}
+				onClick={(e) => {
+					e.stopPropagation();
+					musicAction("toggle");
+				}}
+			>
 				<Artwork
 					src={session?.metadata.artwork ?? music.thumbnail}
 					size={28}
 					radius={9}
 					trackKey={session?.metadata.title ?? music.title}
 					glow={provider.brandColor}
+					playing={music.playing}
 				/>
+				<span className="pointer-events-none absolute inset-0 grid place-items-center rounded-[9px] bg-black/55 text-white opacity-0 transition-opacity duration-150 group-hover/compactart:opacity-100">
+					{music.playing ? <PauseIcon size={12} fill="currentColor" /> : <PlayIcon size={12} fill="currentColor" />}
+				</span>
 				<span
 					className="pointer-events-none absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full border shadow-xs"
 					style={{
@@ -82,7 +107,7 @@ function CompactLeftContent({
 					}}
 					title={provider.displayName}
 				/>
-			</div>
+			</button>
 
 			<AnimatePresence mode="popLayout" initial={false}>
 				<motion.div

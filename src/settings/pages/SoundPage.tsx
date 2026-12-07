@@ -1,43 +1,26 @@
 import { Volume2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Card, Row } from "../../components/ui/card";
 import { Select } from "../../components/ui/form";
-import { command } from "../../core/bridge";
 import { useT } from "../../core/i18n";
 import { readSetting, soundSettings } from "../../core/settings";
+import { setAudioDevice, useMusic } from "../../modules/music/hooks/useMusic";
 import { Title } from "../components/Heading";
 import { SliderRow } from "../components/SliderRow";
 import { ToggleRow } from "../components/Toggle";
 
-interface AudioDevice {
-	id: string;
-	name: string;
-	is_default?: boolean;
-}
-
 export function SoundPage({ values }: { values: Record<string, unknown> }) {
 	const t = useT();
-	const [devices, setDevices] = useState<AudioDevice[]>([]);
-	const [selectedDevice, setSelectedDevice] = useState<string>("default");
+	const { music } = useMusic();
+	const devices = music?.devices ?? [];
+	const currentDefault = devices.find((d) => d.isDefault);
+	const selectedDevice = currentDefault?.id ?? "default";
 
 	const soundEnabled = readSetting(values, soundSettings.enabled);
 	const alertVolume = readSetting(values, soundSettings.volume);
 
-	useEffect(() => {
-		command<AudioDevice[]>("get_audio_devices")
-			.then((list) => {
-				if (list && list.length > 0) {
-					setDevices(list);
-					const currentDefault = list.find((d) => d.is_default);
-					if (currentDefault) setSelectedDevice(currentDefault.id);
-				}
-			})
-			.catch(() => {});
-	}, []);
-
 	const handleDeviceChange = (deviceId: string) => {
-		setSelectedDevice(deviceId);
-		command("set_default_audio_device", { id: deviceId }).catch(() => {});
+		if (deviceId === "default") return;
+		setAudioDevice(deviceId).catch(() => {});
 	};
 
 	return (
@@ -80,7 +63,7 @@ export function SoundPage({ values }: { values: Record<string, unknown> }) {
 							<option value="default">{t("sound.outputDevice.systemDefault") || "System Default"}</option>
 							{devices.map((d) => (
 								<option key={d.id} value={d.id}>
-									{d.name} {d.is_default ? " (Active)" : ""}
+									{d.name} {d.isDefault ? " (Active)" : ""}
 								</option>
 							))}
 						</Select>

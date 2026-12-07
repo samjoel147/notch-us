@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -38,7 +39,10 @@ struct Item {
 }
 
 fn parse_url_file(path: &str) -> Option<String> {
-    let content = std::fs::read_to_string(path).ok()?;
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut content = String::new();
+    file.take(64 * 1024).read_to_string(&mut content).ok()?;
     for line in content.lines() {
         let trimmed = line.trim();
         if let Some(url) = trimmed.strip_prefix("URL=") {
@@ -53,8 +57,9 @@ fn url_display_name(target: &str) -> Option<String> {
     let host = u.host_str()?;
     let path = u.path().trim_matches('/');
     if !path.is_empty() {
-        let display_path = if path.len() > 24 {
-            format!("{}…", &path[..21])
+        let display_path = if path.chars().count() > 24 {
+            let prefix: String = path.chars().take(21).collect();
+            format!("{prefix}…")
         } else {
             path.to_string()
         };
@@ -148,13 +153,17 @@ impl Ctx {
                             .unwrap_or_else(|| p.clone())
                     })
                 } else if ext == "txt" && p.contains("shelf_stash") {
-                    std::fs::read_to_string(path)
+                    use std::io::Read;
+                    std::fs::File::open(path)
                         .ok()
-                        .and_then(|c| {
+                        .and_then(|f| {
+                            let mut c = String::new();
+                            f.take(4096).read_to_string(&mut c).ok()?;
                             c.lines().next().map(|l| {
                                 let l = l.trim();
-                                if l.len() > 30 {
-                                    format!("{}…", &l[..27])
+                                if l.chars().count() > 30 {
+                                    let prefix: String = l.chars().take(27).collect();
+                                    format!("{prefix}…")
                                 } else {
                                     l.to_string()
                                 }
@@ -189,14 +198,33 @@ impl Ctx {
     }
 }
 
-#[derive(Default)]
 pub struct ShelfProvider {
     ctx: Mutex<Option<Arc<Ctx>>>,
+    enabled: Arc<AtomicBool>,
+}
+
+impl Default for ShelfProvider {
+    fn default() -> Self {
+        Self {
+            ctx: Mutex::default(),
+            enabled: Arc::new(AtomicBool::new(true)),
+        }
+    }
 }
 
 impl Provider for ShelfProvider {
     fn id(&self) -> &'static str {
         ID
+    }
+
+    fn set_enabled(&self, enabled: bool) {
+        let was_enabled = self.enabled.swap(enabled, Ordering::Relaxed);
+        if enabled
+            && !was_enabled
+            && let Some(ctx) = self.ctx.lock().unwrap().clone()
+        {
+            ctx.commit();
+        }
     }
 
     fn start(self: Arc<Self>, hub: Arc<Hub>) {
@@ -217,12 +245,17 @@ impl Provider for ShelfProvider {
             thumbs: Mutex::default(),
         });
         *self.ctx.lock().unwrap() = Some(ctx.clone());
-        ctx.commit();
+        if self.enabled.load(Ordering::Relaxed) {
+            ctx.commit();
+        }
+        let enabled = self.enabled.clone();
         // Notice files deleted or moved meanwhile.
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_secs(10));
-                ctx.commit();
+                if enabled.load(Ordering::Relaxed) {
+                    ctx.commit();
+                }
             }
         });
     }
@@ -378,6 +411,10 @@ mod tests {
         assert_eq!(
             url_display_name("https://example.com/a/very/long/path/that/exceeds/twenty/four/chars"),
             Some("example.com/a/very/long/path/that…".to_string())
+        );
+        assert_eq!(
+            url_display_name("https://example.com/café-éééééééééééééééééééé"),
+            Some("example.com/caf%C3%A9-%C3%A9%C3%A…".to_string())
         );
         assert_eq!(url_display_name("not a url"), None);
     }

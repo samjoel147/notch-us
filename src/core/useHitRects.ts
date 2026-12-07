@@ -18,14 +18,18 @@ export function useHitRects() {
 		const tick = () => {
 			raf = requestAnimationFrame(tick);
 			if (frame++ % 3 !== 0) return;
-			const rects = Array.from(document.querySelectorAll<HTMLElement>("[data-hit]")).map((el) => {
+			const rects = Array.from(document.querySelectorAll<HTMLElement>("[data-hit]")).flatMap((el) => {
 				const r = el.getBoundingClientRect();
-				return {
-					x: Math.round(r.left - PAD),
-					y: Math.round(Math.max(0, r.top - PAD)),
-					width: Math.round(r.width + PAD * 2),
-					height: Math.round(r.height + PAD * 2),
-				};
+				if (r.width <= 0 || r.height <= 0 || r.bottom + PAD <= 0) return [];
+				if (getComputedStyle(el).opacity === "0") return [];
+				return [
+					{
+						x: Math.round(r.left - PAD),
+						y: Math.round(Math.max(0, r.top - PAD)),
+						width: Math.round(r.width + PAD * 2),
+						height: Math.round(r.height + PAD * 2),
+					},
+				];
 			});
 			const key = JSON.stringify(rects);
 			if (key !== last) {

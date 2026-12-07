@@ -20,26 +20,24 @@ export function parseLrc(lrcText: string): LyricLine[] {
 	if (!lrcText) return [];
 	const lines = lrcText.split("\n");
 	const result: LyricLine[] = [];
-	const timeReg = /\[(\d{2}):(\d{2})\.?(\d{2,3})?\]/g;
+	const timeReg = /\[(\d{1,3}):(\d{2})\.?(\d{2,3})?\]/g;
 
 	for (const rawLine of lines) {
 		const line = rawLine.trim();
 		if (!line) continue;
 
-		const match = timeReg.exec(line);
-		if (match) {
+		const text = line.replace(/\[\d{1,3}:\d{2}\.?\d{0,3}\]/g, "").trim();
+		if (!text) continue;
+
+		timeReg.lastIndex = 0;
+		for (let match = timeReg.exec(line); match !== null; match = timeReg.exec(line)) {
 			const minutes = Number.parseInt(match[1] || "0", 10);
 			const seconds = Number.parseInt(match[2] || "0", 10);
 			const millisStr = (match[3] || "0").padEnd(3, "0").slice(0, 3);
 			const millis = Number.parseInt(millisStr, 10);
 			const timeMs = minutes * 60_000 + seconds * 1000 + millis;
-
-			const text = line.replace(/\[\d{2}:\d{2}\.?\d{0,3}\]/g, "").trim();
-			if (text) {
-				result.push({ timeMs, text });
-			}
+			result.push({ timeMs, text });
 		}
-		timeReg.lastIndex = 0;
 	}
 
 	return result.sort((a, b) => a.timeMs - b.timeMs);
@@ -68,7 +66,7 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 			return;
 		}
 
-		let cancelled = false;
+		const controller = new AbortController();
 		setState((prev) => ({ ...prev, loading: true, error: false }));
 
 		const fetchLyrics = async () => {
@@ -81,14 +79,20 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 					params.set("duration", durationSeconds.toString());
 				}
 
-				const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`);
+				let res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, { signal: controller.signal });
+				if (res.status === 404 && durationSeconds > 0) {
+					params.delete("duration");
+					res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, { signal: controller.signal });
+				}
 				if (!res.ok) {
-					if (!cancelled) setState({ track: trackTitle, artist: trackArtist, lines: [], loading: false, error: true });
+					if (!controller.signal.aborted) {
+						setState({ track: trackTitle, artist: trackArtist, lines: [], loading: false, error: true });
+					}
 					return;
 				}
 
 				const data = await res.json();
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 
 				const parsedLines = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
 				setState({
@@ -100,7 +104,7 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 					error: false,
 				});
 			} catch {
-				if (!cancelled) {
+				if (!controller.signal.aborted) {
 					setState({ track: trackTitle, artist: trackArtist, lines: [], loading: false, error: true });
 				}
 			}
@@ -109,22 +113,24 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 		fetchLyrics();
 
 		return () => {
-			cancelled = true;
+			controller.abort();
 		};
 	}, [trackTitle, trackArtist, durationSeconds]);
 
 	// Find the current active line corresponding to playback position
-	let currentLine: string | null = null;
+	let activeIndex = -1;
 	for (let i = state.lines.length - 1; i >= 0; i--) {
 		const line = state.lines[i];
 		if (line && line.timeMs <= livePositionMs) {
-			currentLine = line.text;
+			activeIndex = i;
 			break;
 		}
 	}
+	const currentLine = activeIndex >= 0 ? (state.lines[activeIndex]?.text ?? null) : null;
 
 	return {
 		hasLyrics: state.lines.length > 0,
+		activeIndex,
 		currentLine,
 		lines: state.lines,
 		loading: state.loading,

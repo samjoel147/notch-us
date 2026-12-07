@@ -10,8 +10,11 @@ const PEEK_DURATION = 3800;
 export function usePeek(entries: ModuleEntry[]) {
 	const [peekId, setPeekId] = useState<string | null>(null);
 	const timer = useRef<number | undefined>(undefined);
+	const entriesRef = useRef(entries);
+	entriesRef.current = entries;
 
 	const peek = useCallback((moduleId: string) => {
+		if (!entriesRef.current.some((e) => e.module.id === moduleId)) return;
 		setPeekId(moduleId);
 		window.clearTimeout(timer.current);
 		timer.current = window.setTimeout(() => setPeekId(null), PEEK_DURATION);
