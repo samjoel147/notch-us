@@ -86,11 +86,12 @@ export function useIslandController(modules: IslandModule[]) {
 
 	const expand = useCallback(
 		(moduleId?: string) => {
+			hover.expectResize();
 			if (moduleId) tabMemory.openOn(moduleId);
 			endPeek();
 			hover.expand();
 		},
-		[tabMemory.openOn, endPeek, hover.expand],
+		[hover.expectResize, tabMemory.openOn, endPeek, hover.expand],
 	);
 
 	const collapse = useCallback(() => {
@@ -115,6 +116,7 @@ export function useIslandController(modules: IslandModule[]) {
 		const onKey = (e: KeyboardEvent) => {
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
 				e.preventDefault();
+				command("focus_island");
 				selectTab(LAUNCHER);
 			}
 		};

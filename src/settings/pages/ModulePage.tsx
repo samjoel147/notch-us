@@ -52,6 +52,7 @@ function ModuleSettings({ module, values }: { module: IslandModule; values: Reco
 				initial={false}
 				animate={{ opacity: enabled ? 1 : 0.4 }}
 				style={{ pointerEvents: enabled ? "auto" : "none" }}
+				inert={!enabled}
 			>
 				{!!settings.length && (
 					<Card>
@@ -61,7 +62,7 @@ function ModuleSettings({ module, values }: { module: IslandModule; values: Reco
 					</Card>
 				)}
 				<Card>
-					<ShortcutRow id={moduleShortcutId(module)} values={values} />
+					<ShortcutRow id={moduleShortcutId(module)} values={values} disabled={!enabled} />
 				</Card>
 				{Section &&
 					(module.settingsSectionCards ? (

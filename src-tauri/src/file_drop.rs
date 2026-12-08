@@ -331,11 +331,12 @@ mod imp {
         if let Some(p) = paths(data).filter(|p| !p.is_empty()) {
             return Some(p);
         }
-        if let Some(text_item) = extract_text_or_url(app, data) {
-            return Some(vec![text_item]);
-        }
+        // Prefer bitmap image data over URL text when dragging images from browsers.
         if let Some(img) = extract_image(app, data) {
             return Some(vec![img]);
+        }
+        if let Some(text_item) = extract_text_or_url(app, data) {
+            return Some(vec![text_item]);
         }
         None
     }

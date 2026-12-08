@@ -29,6 +29,8 @@ interface Options {
 	/** Space taken beyond the shell on each side (ears, bubbles). */
 	leftExtra: number;
 	rightExtra: number;
+	/** Current visual scale factor applied by the parent container (`appearance.scale`). */
+	scale?: number;
 	/** False while the island is open: it only drifts back to the center once collapsed. */
 	canReturn: boolean;
 	onDragChange?: (dragging: boolean) => void;
@@ -43,7 +45,7 @@ interface Options {
  * offset clamped to the screen for the island's current (animated) width, so
  * expanding next to an edge grows inward instead of off-screen.
  */
-export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragChange }: Options) {
+export function useIslandDrag({ width, leftExtra, rightExtra, scale = 1, canReturn, onDragChange }: Options) {
 	const settings = useSettings();
 	const returnToCenter = readSetting(settings, positionSettings.returnToCenter);
 	const returnDelay = readSetting(settings, positionSettings.returnDelay);
@@ -55,8 +57,10 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 	const stageWidth = useMotionValue(typeof window === "undefined" ? 0 : window.innerWidth);
 	const left = useMotionValue(leftExtra);
 	const right = useMotionValue(rightExtra);
+	const scaleMv = useMotionValue(scale > 0 ? scale : 1);
 	left.set(leftExtra);
 	right.set(rightExtra);
+	scaleMv.set(scale > 0 ? scale : 1);
 	// 1 while dragging / gliding (deforms and allows rubber-banding), 0 at rest.
 	const moving = useMotionValue(0);
 
@@ -68,10 +72,11 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 
 	const limits = useCallback(
 		(w: number) => {
-			const half = stageWidth.get() / 2 - w / 2 - EDGE_MARGIN;
+			const s = scaleMv.get() || 1;
+			const half = (stageWidth.get() / 2 - EDGE_MARGIN) / s - w / 2;
 			return { min: Math.min(0, -(half - left.get())), max: Math.max(0, half - right.get()) };
 		},
-		[stageWidth, left, right],
+		[stageWidth, left, right, scaleMv],
 	);
 
 	const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -159,9 +164,11 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 
 			const move = (ev: globalThis.PointerEvent) => {
 				if (ev.pointerId !== pointerId) return;
-				const dx = ev.clientX - startX;
+				const s = scaleMv.get() || 1;
+				const screenDx = ev.clientX - startX;
+				const dx = screenDx / s;
 				if (!active) {
-					if (Math.abs(dx) < DRAG_THRESHOLD) return;
+					if (Math.abs(screenDx) < DRAG_THRESHOLD) return;
 					active = true;
 					dragging.current = true;
 					if (!moving.get()) x.jump(offset.get());
@@ -178,7 +185,7 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 				}
 				const now = performance.now();
 				const dt = Math.max(1, now - lastT);
-				speed = speed * 0.6 + ((ev.clientX - lastX) / dt) * 1000 * 0.4;
+				speed = speed * 0.6 + ((ev.clientX - lastX) / s / dt) * 1000 * 0.4;
 				lastX = ev.clientX;
 				lastT = now;
 				target.set(origin + dx);
@@ -204,8 +211,9 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 				// A pause before letting go cancels the fling.
 				if (performance.now() - lastT > 80) speed = 0;
 
+				const s = scaleMv.get() || 1;
 				const { min, max } = limits(liveWidth.get());
-				let to = clamp(origin + (lastX - startX) + speed * FLING, min, max);
+				let to = clamp(origin + (lastX - startX) / s + speed * FLING, min, max);
 				if (Math.abs(to) < CENTER_SNAP) to = 0;
 				target.set(to);
 				setParked(to !== 0);
@@ -232,7 +240,7 @@ export function useIslandDrag({ width, leftExtra, rightExtra, canReturn, onDragC
 			window.addEventListener("pointerup", end);
 			window.addEventListener("pointercancel", end);
 		},
-		[limits, liveWidth, moving, offset, target, x],
+		[limits, liveWidth, moving, offset, scaleMv, target, x],
 	);
 
 	const onClickCapture = useCallback((e: MouseEvent) => {

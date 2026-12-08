@@ -11,14 +11,18 @@ import {
 	VolumeXIcon,
 } from "lucide-react";
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import { useProvider } from "../../../core/bridge";
 import { cn } from "../../../core/cn";
+import { useT } from "../../../core/i18n";
 import { setSetting, useSetting } from "../../../core/settings";
+import { playSoundEffect } from "../../../core/sound";
 import {
 	type AudioDevice,
 	type AudioDeviceKind,
+	MUSIC_PROVIDER,
+	type MusicState,
 	setAudioDevice,
 	setVolume,
-	useMusic,
 } from "../../music/hooks/useMusic";
 import { notificationSettings } from "../settings";
 
@@ -36,7 +40,8 @@ function getDeviceIcon(kind: AudioDeviceKind, size = 13) {
 }
 
 export function SoundControlDeck() {
-	const { music } = useMusic();
+	const t = useT();
+	const music = useProvider<MusicState>(MUSIC_PROVIDER);
 	const dnd = useSetting(notificationSettings.doNotDisturb);
 
 	const [showDeviceMenu, setShowDeviceMenu] = useState(false);
@@ -63,16 +68,18 @@ export function SoundControlDeck() {
 
 	const handleSliderChange = (e: ChangeEvent<HTMLInputElement>) => {
 		const val = Number.parseFloat(e.target.value);
-		setVolume({ target: "system", level: val, muted: val === 0 });
+		playSoundEffect("click");
+		setVolume({ target: "system", level: val, muted: val === 0 }).catch(() => {});
 	};
 
 	const handleToggleMute = () => {
 		if (!systemVolume) return;
-		setVolume({ target: "system", muted: !isMuted });
+		playSoundEffect("click");
+		setVolume({ target: "system", muted: !isMuted }).catch(() => {});
 	};
 
 	const handleSelectDevice = (device: AudioDevice) => {
-		setAudioDevice(device.id);
+		setAudioDevice(device.id).catch(() => {});
 		setShowDeviceMenu(false);
 	};
 
@@ -95,14 +102,14 @@ export function SoundControlDeck() {
 							showDeviceMenu && "border-accent/60 ring-2 ring-accent/20",
 						)}
 						onClick={() => setShowDeviceMenu((v) => !v)}
-						title="Audio Output Device"
+						title={t("notifications.soundControl.deviceTitle")}
 					>
 						<div className="flex items-center gap-1.5 truncate">
 							<span className="text-text-dim flex-none">
 								{activeDevice ? getDeviceIcon(activeDevice.kind, 14) : <SpeakerIcon size={14} />}
 							</span>
 							<span className="truncate text-text font-semibold">
-								{activeDevice ? activeDevice.name : "Sound Output"}
+								{activeDevice ? activeDevice.name : t("notifications.soundControl.outputDevice")}
 							</span>
 						</div>
 						<ChevronDownIcon
@@ -127,10 +134,10 @@ export function SoundControlDeck() {
 							: "border-hairline bg-card/80 text-text-dim hover:bg-card hover:text-text",
 					)}
 					onClick={handleToggleDnd}
-					title={dnd ? "Do Not Disturb is On" : "Turn on Do Not Disturb"}
+					title={dnd ? t("notifications.soundControl.dndTitleOn") : t("notifications.soundControl.dndTitleOff")}
 				>
 					{dnd ? <BellOffIcon size={13} /> : <BellIcon size={13} />}
-					<span>{dnd ? "DND On" : "DND"}</span>
+					<span>{dnd ? t("notifications.soundControl.dndOn") : t("notifications.soundControl.dndOff")}</span>
 				</button>
 			</div>
 
@@ -140,11 +147,11 @@ export function SoundControlDeck() {
 					onClick={(e) => e.stopPropagation()}
 				>
 					<div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-text-faint">
-						Audio Output Sinks
+						{t("notifications.soundControl.outputSinks")}
 					</div>
 					<div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto [scrollbar-width:none]" data-scroll>
 						{devices.length === 0 ? (
-							<div className="px-2 py-1.5 text-[11px] text-text-dim">No devices detected</div>
+							<div className="px-2 py-1.5 text-[11px] text-text-dim">{t("notifications.soundControl.noDevices")}</div>
 						) : (
 							devices.map((device: AudioDevice) => {
 								const selected = device.isDefault;
@@ -181,7 +188,7 @@ export function SoundControlDeck() {
 					type="button"
 					className="flex size-7 items-center justify-center rounded-lg text-text-dim hover:text-text hover:bg-white/10 transition-colors cursor-pointer flex-none"
 					onClick={handleToggleMute}
-					title={isMuted ? "Unmute system" : "Mute system"}
+					title={isMuted ? t("notifications.soundControl.unmute") : t("notifications.soundControl.mute")}
 				>
 					{isMuted || currentLevel === 0 ? (
 						<VolumeXIcon size={15} className="text-danger" />
@@ -199,7 +206,7 @@ export function SoundControlDeck() {
 						value={currentLevel}
 						onChange={handleSliderChange}
 						className="h-2 w-full appearance-none rounded-full bg-white/15 accent-[var(--tab-accent,#38bdf8)] transition-all cursor-pointer focus:outline-hidden"
-						aria-label="Master volume"
+						aria-label={t("notifications.soundControl.volume")}
 					/>
 				</div>
 

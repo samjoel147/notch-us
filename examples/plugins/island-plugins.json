@@ -17,11 +17,11 @@
 				"en": "The smallest plugin there is: a number you can count up, kept between restarts.",
 				"pt-BR": "O menor plugin possível: um número que você aumenta, guardado entre reinícios."
 			},
-			"author": "Island for Windows",
+			"author": "Notch Us",
 			"icon": "plugins/counter/icon.svg",
 			"permissions": [],
 			"package": "packages/counter-1.0.0.zip",
-			"sha256": "6828b8f5212539ea78a2b5750c993da0a629d02cc69e4e8358c6e19af3f64fd2"
+			"sha256": "964a367aba06767b081180ee42c3da1acbf9d3f316a99a4dc2355222f026ca26"
 		},
 		{
 			"id": "pomodoro",
@@ -35,12 +35,12 @@
 				"en": "Focus in rounds: a timer in the island, a break when it rings.",
 				"pt-BR": "Foque em rodadas: um timer na ilha e uma pausa quando ele tocar."
 			},
-			"author": "Island for Windows",
+			"author": "Notch Us",
 			"icon": "plugins/pomodoro/dist/icon.svg",
 			"permissions": [],
 			"persistent": true,
 			"package": "packages/pomodoro-1.0.0.zip",
-			"sha256": "1918d125432f6f1bd5bb4a007e7646468d8e412821eea186e02698de03a4d6ff"
+			"sha256": "705238fba3772917118650625bf1e007f3a9615de13b7f98b8d0fc9f4196f691"
 		},
 		{
 			"id": "water",
@@ -54,11 +54,11 @@
 				"en": "A nudge to drink water every so often. Shows how a background runs only when an alarm wakes it up.",
 				"pt-BR": "Um lembrete para beber água de tempos em tempos. Mostra um background que só roda quando um alarme o acorda."
 			},
-			"author": "Island for Windows",
+			"author": "Notch Us",
 			"icon": "plugins/water/icon.svg",
 			"permissions": [],
 			"package": "packages/water-1.0.0.zip",
-			"sha256": "ec9eea3cca39427db3a648c2622139c5142990c6841abd77bff35f9396382f3c"
+			"sha256": "452346444d5bf4cc37172b70e0125ea00e2b526d11e2f5cc7971dcb6fa03a188"
 		}
 	]
 }

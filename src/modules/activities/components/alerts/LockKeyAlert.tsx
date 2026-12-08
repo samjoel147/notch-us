@@ -1,17 +1,22 @@
 import { motion } from "motion/react";
 import { cn } from "../../../../core/cn";
+import { useT } from "../../../../core/i18n";
 import type { Activity } from "../../types";
 
 export function LockKeyAlertLeft({ activity: a }: { activity: Activity }) {
+	const t = useT();
 	const isNumLock = a.id.includes("num") || a.title?.toLowerCase().includes("num");
 	const isOn =
+		a.icon === "lock_on" ||
+		a.id.endsWith(".on") ||
 		a.subtitle?.toLowerCase().includes("on") ||
-		a.subtitle?.toLowerCase().includes("active") ||
-		a.title?.toLowerCase().includes("on") ||
-		a.icon === "lock_on";
+		a.subtitle?.toLowerCase().includes("active");
 
 	const keyLabel = isNumLock ? "Num" : "Caps";
 	const keySymbol = isNumLock ? "1" : "⇪";
+	const fallbackTitle = isNumLock
+		? t(isOn ? "system.keyboard.numOn" : "system.keyboard.numOff")
+		: t(isOn ? "system.keyboard.capsOn" : "system.keyboard.capsOff");
 
 	return (
 		<div className="flex items-center gap-2.5 min-w-0">
@@ -40,29 +45,27 @@ export function LockKeyAlertLeft({ activity: a }: { activity: Activity }) {
 				</div>
 			</motion.div>
 
-			<span className="text-[13px] font-[650] text-text">{isNumLock ? "Num Lock" : "Caps Lock"}</span>
+			<span className="text-[13px] font-[650] text-text truncate">{a.title || fallbackTitle}</span>
 		</div>
 	);
 }
 
 export function LockKeyAlertRight({ activity: a }: { activity: Activity }) {
 	const isOn =
+		a.icon === "lock_on" ||
+		a.id.endsWith(".on") ||
 		a.subtitle?.toLowerCase().includes("on") ||
-		a.subtitle?.toLowerCase().includes("active") ||
-		a.title?.toLowerCase().includes("on") ||
-		a.icon === "lock_on";
+		a.subtitle?.toLowerCase().includes("active");
 
 	return (
 		<motion.div
 			initial={{ scale: 0.9 }}
 			animate={{ scale: 1 }}
 			className={cn(
-				"rounded-full px-2.5 py-0.5 text-[11px] font-black tracking-wide uppercase border transition-colors flex-none",
-				isOn ? "bg-[#30D158]/15 border-[#30D158]/40 text-[#30D158]" : "bg-white/10 border-white/15 text-text-dim",
+				"size-2.5 rounded-full border transition-colors flex-none",
+				isOn ? "bg-[#30D158] border-[#30D158]/60 shadow-[0_0_8px_rgba(48,209,88,0.6)]" : "bg-white/15 border-white/25",
 			)}
-		>
-			{isOn ? "Active" : "Off"}
-		</motion.div>
+		/>
 	);
 }
 

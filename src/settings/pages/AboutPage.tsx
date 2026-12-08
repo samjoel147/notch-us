@@ -17,6 +17,10 @@ function UpdateRow() {
 	const [status, setStatus] = useState<UpdateStatus>({ state: "idle" });
 
 	const check = async () => {
+		if (!isTauri) {
+			setStatus({ state: "dev" });
+			return;
+		}
 		setStatus({ state: "checking" });
 		try {
 			const version = await command<string | null>("check_update");

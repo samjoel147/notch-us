@@ -7,7 +7,17 @@ import type { AgentDefinition, AgentStatus } from "../types";
  * arc while working, a pulsing amber dot while waiting, a green check when
  * done, a dim dot when idle.
  */
-export function StatusDot({ status, color, size = 14 }: { status: AgentStatus; color: string; size?: number }) {
+export function StatusDot({
+	status,
+	color,
+	size = 14,
+	pulse = true,
+}: {
+	status: AgentStatus;
+	color: string;
+	size?: number;
+	pulse?: boolean;
+}) {
 	if (status === "working") {
 		return (
 			<motion.svg
@@ -44,7 +54,7 @@ export function StatusDot({ status, color, size = 14 }: { status: AgentStatus; c
 	}
 	return (
 		<span className="relative grid flex-none place-items-center" style={{ width: size, height: size }}>
-			{status === "waiting" && (
+			{status === "waiting" && pulse && (
 				<motion.span
 					className="absolute inset-0 rounded-full bg-warn"
 					animate={{ scale: [1, 2], opacity: [0.6, 0] }}
@@ -70,14 +80,16 @@ export function StatusGlyph({
 	agent,
 	status,
 	size = 20,
+	pulse = true,
 }: {
 	agent: AgentDefinition;
 	status: AgentStatus;
 	size?: number;
+	pulse?: boolean;
 }) {
 	return (
 		<div className="relative grid flex-none place-items-center" style={{ width: size, height: size }}>
-			{status === "waiting" && (
+			{status === "waiting" && pulse && (
 				<motion.span
 					className="absolute inset-0 rounded-full bg-warn"
 					animate={{ scale: [1, 1.9], opacity: [0.7, 0] }}
@@ -87,18 +99,22 @@ export function StatusGlyph({
 			<motion.div
 				style={{ display: "grid", color: agent.color }}
 				animate={
-					status === "working"
-						? { rotate: 360, scale: 1 }
-						: status === "waiting"
-							? { rotate: 0, scale: [1, 1.12, 1] }
-							: { rotate: 0, scale: 1 }
+					!pulse
+						? { rotate: 0, scale: 1 }
+						: status === "working"
+							? { rotate: 360, scale: 1 }
+							: status === "waiting"
+								? { rotate: 0, scale: [1, 1.12, 1] }
+								: { rotate: 0, scale: 1 }
 				}
 				transition={
-					status === "working"
-						? { rotate: { duration: 3.2, repeat: Infinity, ease: "linear" } }
-						: status === "waiting"
-							? { scale: { duration: 1.3, repeat: Infinity } }
-							: { type: "spring", stiffness: 300, damping: 20 }
+					!pulse
+						? { duration: 0.2 }
+						: status === "working"
+							? { rotate: { duration: 3.2, repeat: Infinity, ease: "linear" } }
+							: status === "waiting"
+								? { scale: { duration: 1.3, repeat: Infinity } }
+								: { type: "spring", stiffness: 300, damping: 20 }
 				}
 			>
 				<agent.Icon size={size} state={status} />

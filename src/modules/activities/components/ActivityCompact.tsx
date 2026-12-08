@@ -4,6 +4,8 @@ import { Badge } from "../../../components/Glyph";
 import { Marquee } from "../../../components/Marquee";
 import { providerAction, useProvider } from "../../../core/bridge";
 import { cn } from "../../../core/cn";
+import { useT } from "../../../core/i18n";
+import { useShortcutKeys } from "../../../core/shortcuts";
 import { ACTIVITIES_PROVIDER, type ActivitiesState, type Activity } from "../types";
 import { AirplaneAlertLeft, AirplaneAlertRight } from "./alerts/AirplaneAlert";
 import { BatteryAlertLeft, BatteryAlertRight } from "./alerts/BatteryAlert";
@@ -54,7 +56,8 @@ export function getAlertKind(
 		a.icon?.includes("brightness")
 	)
 		return "brightness";
-	if (a.id.includes("airplane") || a.id.includes("flight") || a.icon?.includes("plane")) return "airplane";
+	if (a.source === "airplane" || a.id.includes("airplane") || a.id.includes("flight") || a.icon?.includes("plane"))
+		return "airplane";
 	if (a.source === "resource" || a.id.includes("monitor") || a.id.includes("cpu") || a.id.includes("ram"))
 		return "resource";
 	return "standard";
@@ -91,9 +94,12 @@ export function ActivityCompactLeft({ activity: a }: { activity: Activity }) {
 }
 
 function PrivacyCompactRight() {
+	const t = useT();
+	const muteKeys = useShortcutKeys("mute");
 	const state = useProvider<ActivitiesState>(ACTIVITIES_PROVIDER);
 	const privacy = state?.privacy;
 	const muted = privacy?.micMuted ?? false;
+	const actionLabel = muted ? t("system.privacy.unmute") : t("system.privacy.mute");
 
 	return (
 		<div className="flex items-center gap-1.5 pr-1">
@@ -107,10 +113,10 @@ function PrivacyCompactRight() {
 					"flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition-all duration-200 cursor-pointer active:scale-95",
 					muted ? "bg-red-500/20 text-red-300 border border-red-500/30" : "bg-white/10 text-text-dim hover:bg-white/15",
 				)}
-				title={muted ? "Unmute microphone (Alt+M)" : "Mute microphone (Alt+M)"}
+				title={muteKeys ? `${actionLabel} (${muteKeys})` : actionLabel}
 			>
 				{muted ? <MicOff size={11} className="text-red-400" /> : <Mic size={11} className="text-amber-400" />}
-				<span>{muted ? "Muted" : "Mute"}</span>
+				<span>{actionLabel}</span>
 			</button>
 		</div>
 	);

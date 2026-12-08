@@ -7,10 +7,12 @@ import {
 	SlidersHorizontalIcon,
 	SpeakerIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "../../../core/cn";
 import { useT } from "../../../core/i18n";
 import { useIsland } from "../../../core/island";
+import { playSoundEffect } from "../../../core/sound";
 import { type AudioDeviceKind, type MusicState, setAudioDevice, setVolume, type Volume } from "../hooks/useMusic";
 
 /** How long a change made here wins over the backend's (it polls every 0.5–1 s). */
@@ -30,20 +32,56 @@ function getDeviceIcon(kind: AudioDeviceKind, size = 13) {
 	}
 }
 
+interface PopoverAnchor {
+	right: number;
+	top: number;
+	bottom: number;
+}
+
+function measureAnchor(el: HTMLElement | null): PopoverAnchor | null {
+	if (!el || typeof window === "undefined") return null;
+	const r = el.getBoundingClientRect();
+	return {
+		right: Math.max(8, window.innerWidth - r.right),
+		top: r.top,
+		bottom: r.bottom,
+	};
+}
+
 /** Polished volume sliders: player volume, computer master volume, mixer and router. */
-export function VolumeSliders({ music }: { music: MusicState | undefined }) {
+export function VolumeSliders({ music, onInteract }: { music: MusicState | undefined; onInteract?: () => void }) {
 	const t = useT();
+	const island = useIsland();
 	const [showMixer, setShowMixer] = useState(false);
 	const [showDeviceRouter, setShowDeviceRouter] = useState(false);
+	const [anchor, setAnchor] = useState<PopoverAnchor | null>(null);
 	const routerRef = useRef<HTMLDivElement>(null);
+	const routerPopoverRef = useRef<HTMLDivElement>(null);
 	const mixerRef = useRef<HTMLDivElement>(null);
+	const mixerPopoverRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		const open = showDeviceRouter || showMixer;
+		island.keepOpen(open, "volume-popover");
+		return () => island.keepOpen(false, "volume-popover");
+	}, [island, showDeviceRouter, showMixer]);
+
+	useLayoutEffect(() => {
+		if (showDeviceRouter) {
+			setAnchor(measureAnchor(routerRef.current));
+		} else if (showMixer) {
+			setAnchor(measureAnchor(mixerRef.current));
+		} else {
+			setAnchor(null);
+		}
+	}, [showDeviceRouter, showMixer]);
 
 	useEffect(() => {
 		if (!showDeviceRouter) return;
 		const onPointerDown = (e: PointerEvent) => {
-			if (routerRef.current && !routerRef.current.contains(e.target as Node)) {
-				setShowDeviceRouter(false);
-			}
+			const target = e.target as Node;
+			if (routerRef.current?.contains(target) || routerPopoverRef.current?.contains(target)) return;
+			setShowDeviceRouter(false);
 		};
 		window.addEventListener("pointerdown", onPointerDown);
 		return () => window.removeEventListener("pointerdown", onPointerDown);
@@ -52,15 +90,15 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 	useEffect(() => {
 		if (!showMixer) return;
 		const onPointerDown = (e: PointerEvent) => {
-			if (mixerRef.current && !mixerRef.current.contains(e.target as Node)) {
-				setShowMixer(false);
-			}
+			const target = e.target as Node;
+			if (mixerRef.current?.contains(target) || mixerPopoverRef.current?.contains(target)) return;
+			setShowMixer(false);
 		};
 		window.addEventListener("pointerdown", onPointerDown);
 		return () => window.removeEventListener("pointerdown", onPointerDown);
 	}, [showMixer]);
 
-	if (!music?.available) return null;
+	if (!music) return null;
 
 	const devices = music.devices ?? [];
 	const activeDevice = devices.find((d) => d.isDefault) ?? devices[0];
@@ -82,10 +120,11 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 	);
 
 	const handlePrimaryVolumeChange = (change: Partial<Volume>) => {
+		onInteract?.();
 		if (isMasterVolume) {
-			setVolume({ target: "system", ...change });
+			setVolume({ target: "system", ...change }).catch(() => {});
 		} else if (music.appId) {
-			setVolume({ target: "app", appId: music.appId, ...change });
+			setVolume({ target: "app", appId: music.appId, ...change }).catch(() => {});
 		}
 	};
 
@@ -99,6 +138,14 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 	});
 
 	const hasMixer = (isMasterVolume && Boolean(music.appVolume)) || otherApps.length > 0;
+	if (!primaryVolume && devices.length === 0 && !hasMixer) return null;
+
+	const openDownward = anchor ? anchor.top < 190 : true;
+	const popoverPosStyle = anchor
+		? openDownward
+			? { right: anchor.right, top: anchor.bottom + 8 }
+			: { right: anchor.right, top: anchor.top - 8, transform: "translateY(-100%)" }
+		: undefined;
 
 	return (
 		<div className="relative flex items-center gap-1.5 select-none shrink-0" data-no-drag>
@@ -132,45 +179,55 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 						</span>
 					</button>
 
-					{showDeviceRouter && (
-						<div className="absolute right-0 bottom-full mb-2 flex max-h-56 w-60 flex-col gap-1 overflow-y-auto rounded-2xl bg-island p-2 shadow-2xl backdrop-blur-2xl border border-hairline z-50 text-text">
-							<div className="flex items-center justify-between px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-text-faint">
-								<span>{t("music.audioOutput")}</span>
-								<span className="text-[9px] font-medium lowercase opacity-70">
-									{devices.length} {devices.length === 1 ? "device" : "devices"}
-								</span>
-							</div>
-							{devices.map((device) => {
-								const isSelected = device.isDefault;
-								return (
-									<button
-										key={device.id}
-										type="button"
-										className={cn(
-											"flex items-center gap-2 rounded-xl px-2 py-1.5 text-left text-[11.5px] transition-all duration-150 group",
-											isSelected
-												? "bg-accent/15 text-accent font-medium shadow-xs"
-												: "text-text-dim hover:bg-card hover:text-text active:scale-[0.98]",
-										)}
-										onClick={() => {
-											setAudioDevice(device.id);
-											setShowDeviceRouter(false);
-										}}
-									>
-										<span
-											className={cn("shrink-0", isSelected ? "text-accent" : "text-text-muted group-hover:text-text")}
+					{showDeviceRouter &&
+						anchor &&
+						typeof document !== "undefined" &&
+						createPortal(
+							<div
+								ref={routerPopoverRef}
+								data-hit="true"
+								data-no-drag
+								style={popoverPosStyle}
+								onClick={(e) => e.stopPropagation()}
+								className="fixed z-50 flex max-h-56 w-60 flex-col gap-1 overflow-y-auto rounded-2xl bg-island p-2 shadow-2xl backdrop-blur-2xl border border-hairline text-text [scrollbar-width:none]"
+							>
+								<div className="flex items-center justify-between px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-text-faint">
+									<span>{t("music.audioOutput")}</span>
+									<span className="text-[9px] font-medium lowercase opacity-70">{devices.length}</span>
+								</div>
+								{devices.map((device) => {
+									const isSelected = device.isDefault;
+									return (
+										<button
+											key={device.id}
+											type="button"
+											className={cn(
+												"flex items-center gap-2 rounded-xl px-2 py-1.5 text-left text-[11.5px] transition-all duration-150 group cursor-pointer",
+												isSelected
+													? "bg-accent/15 text-accent font-medium shadow-xs"
+													: "text-text-dim hover:bg-card hover:text-text active:scale-[0.98]",
+											)}
+											onClick={() => {
+												onInteract?.();
+												setAudioDevice(device.id).catch(() => {});
+												setShowDeviceRouter(false);
+											}}
 										>
-											{getDeviceIcon(device.kind, 13)}
-										</span>
-										<span className="flex-1 truncate" title={device.name}>
-											{device.name}
-										</span>
-										{isSelected && <CheckIcon size={12} className="shrink-0 text-accent" />}
-									</button>
-								);
-							})}
-						</div>
-					)}
+											<span
+												className={cn("shrink-0", isSelected ? "text-accent" : "text-text-muted group-hover:text-text")}
+											>
+												{getDeviceIcon(device.kind, 13)}
+											</span>
+											<span className="flex-1 truncate" title={device.name}>
+												{device.name}
+											</span>
+											{isSelected && <CheckIcon size={12} className="shrink-0 text-accent" />}
+										</button>
+									);
+								})}
+							</div>,
+							document.body,
+						)}
 				</div>
 			)}
 
@@ -179,10 +236,10 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 					<button
 						type="button"
 						className={cn(
-							"grid size-7 place-items-center rounded-[12px] bg-card hover:bg-white/10 dark:hover:bg-white/15 border border-hairline shadow-xs text-text-dim transition-all duration-200 active:scale-92 shrink-0",
+							"grid size-7 place-items-center rounded-[12px] bg-card hover:bg-white/10 dark:hover:bg-white/15 border border-hairline shadow-xs text-text-dim transition-all duration-200 active:scale-92 shrink-0 cursor-pointer",
 							showMixer && "bg-white/[0.18] text-text border-hairline",
 						)}
-						title={t("music.mixer") || "Audio mixer"}
+						title={t("music.mixer")}
 						onClick={() => {
 							setShowMixer((v) => !v);
 							setShowDeviceRouter(false);
@@ -191,43 +248,63 @@ export function VolumeSliders({ music }: { music: MusicState | undefined }) {
 						<SlidersHorizontalIcon size={12} />
 					</button>
 
-					{showMixer && (
-						<div className="absolute right-0 bottom-full mb-2 flex max-h-56 w-60 flex-col gap-1.5 overflow-y-auto rounded-2xl bg-island p-2 shadow-2xl backdrop-blur-xl border border-hairline z-50 text-text">
-							<span className="px-1.5 text-[11px] font-semibold text-text-faint">
-								{t("music.mixer") || "Audio mixer"}
-							</span>
-							{/* Current playing app volume in mixer if master is on the main bar */}
-							{isMasterVolume && music.appVolume && (
-								<VolumeSlider
-									name={music.appDevice ? `${music.appName} · ${music.appDevice}` : music.appName}
-									volume={music.appVolume}
-									icon={
-										music.appIcon ? (
-											<img src={music.appIcon} alt="" draggable={false} className="size-3.5" />
-										) : (
-											<MusicIcon size={12} />
-										)
-									}
-									onChange={(change) => setVolume({ target: "app", appId: music.appId, ...change })}
-								/>
-							)}
-							{otherApps.map((app) => (
-								<VolumeSlider
-									key={app.pid}
-									name={app.name}
-									volume={{ level: app.level, muted: app.muted }}
-									icon={
-										app.icon ? (
-											<img src={app.icon} alt="" draggable={false} className="size-3.5" />
-										) : (
-											<MusicIcon size={12} />
-										)
-									}
-									onChange={(change) => setVolume({ target: "pid", pid: app.pid, ...change })}
-								/>
-							))}
-						</div>
-					)}
+					{showMixer &&
+						anchor &&
+						typeof document !== "undefined" &&
+						createPortal(
+							<div
+								ref={mixerPopoverRef}
+								data-hit="true"
+								data-no-drag
+								style={popoverPosStyle}
+								onClick={(e) => e.stopPropagation()}
+								className="fixed z-50 flex max-h-56 w-60 flex-col gap-1.5 overflow-y-auto rounded-2xl bg-island p-2 shadow-2xl backdrop-blur-xl border border-hairline text-text [scrollbar-width:none]"
+							>
+								<span className="px-1.5 text-[11px] font-semibold text-text-faint">{t("music.mixer")}</span>
+								{/* Current playing app volume in mixer if master is on the main bar */}
+								{isMasterVolume && music.appVolume && (
+									<VolumeSlider
+										name={music.appDevice ? `${music.appName} · ${music.appDevice}` : music.appName}
+										volume={music.appVolume}
+										icon={
+											music.appIcon ? (
+												<img src={music.appIcon} alt="" draggable={false} className="size-3.5" />
+											) : (
+												<MusicIcon size={12} />
+											)
+										}
+										onChange={(change) => {
+											onInteract?.();
+											setVolume({ target: "app", appId: music.appId, ...change }).catch(() => {});
+										}}
+									/>
+								)}
+								{otherApps.length > 0 && (
+									<span className="px-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-text-faint">
+										{t("music.otherApps")}
+									</span>
+								)}
+								{otherApps.map((app) => (
+									<VolumeSlider
+										key={app.pid}
+										name={app.name}
+										volume={{ level: app.level, muted: app.muted }}
+										icon={
+											app.icon ? (
+												<img src={app.icon} alt="" draggable={false} className="size-3.5" />
+											) : (
+												<MusicIcon size={12} />
+											)
+										}
+										onChange={(change) => {
+											onInteract?.();
+											setVolume({ target: "pid", pid: app.pid, ...change }).catch(() => {});
+										}}
+									/>
+								))}
+							</div>,
+							document.body,
+						)}
 				</div>
 			)}
 		</div>
@@ -257,6 +334,7 @@ export function VolumeSlider({
 		setLocal({ ...shown, ...next });
 		window.clearTimeout(holdTimer.current);
 		holdTimer.current = window.setTimeout(() => setLocal(null), HOLD_MS);
+		playSoundEffect("click");
 		onChange(next);
 	};
 	// Turning a muted slider up unmutes it, like the Windows mixer.

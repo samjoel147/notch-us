@@ -3,7 +3,7 @@
 //! escape the target folder, and records a SHA-256 per file; those are checked
 //! again before the plugin loads and on every file served to it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
@@ -51,6 +51,7 @@ pub fn unpack(zip: &[u8], dest: &Path) -> Result<(Manifest, FileHashes), String>
         return Err(format!("more than {MAX_FILES} files"));
     }
     let mut files = FileHashes::new();
+    let mut seen_lower = HashSet::new();
     let mut total = 0u64;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
@@ -64,6 +65,9 @@ pub fn unpack(zip: &[u8], dest: &Path) -> Result<(Manifest, FileHashes), String>
             return Err(format!("{name}: links aren't allowed"));
         }
         check_path(&name)?;
+        if !seen_lower.insert(name.to_ascii_lowercase()) {
+            return Err(format!("{name}: duplicate file path (case collision)"));
+        }
         let remaining = MAX_UNPACKED_BYTES.saturating_sub(total);
         let hint = entry.size().min(remaining).min(1024 * 1024) as usize;
         let mut bytes = Vec::with_capacity(hint);
@@ -333,5 +337,15 @@ mod tests {
         let zip = zip_of(&valid());
         verify_sha256(&zip, &sha256_hex(&zip).to_uppercase()).unwrap();
         assert!(verify_sha256(&zip, &"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn rejects_case_colliding_zip_entries() {
+        let dir = temp("collision");
+        let mut entries = valid();
+        entries.push(("PANEL.HTML", "<p>override</p>"));
+        let err = unpack(&zip_of(&entries), &dir).unwrap_err();
+        assert!(err.contains("case collision"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

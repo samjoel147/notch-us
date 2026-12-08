@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Row } from "../../components/ui/card";
 import { cn } from "../../core/cn";
+import { useT } from "../../core/i18n";
 import type { SettingDef } from "../../core/settings";
 import { setSetting } from "../../core/settings";
 
@@ -27,10 +28,16 @@ export function SliderRow({
 	desc,
 	disabled = false,
 }: SliderRowProps) {
+	const t = useT();
 	const current = value ?? def.default;
 
 	return (
-		<Row as="div" label={label ?? def.label} desc={desc ?? def.description} disabled={disabled}>
+		<Row
+			as="div"
+			label={label ?? t(def.label)}
+			desc={desc ?? (def.description ? t(def.description) : undefined)}
+			disabled={disabled}
+		>
 			<div className="flex items-center gap-3 w-56 flex-none">
 				<input
 					type="range"

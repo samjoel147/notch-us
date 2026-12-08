@@ -11,6 +11,7 @@ use crate::window::{ISLAND_LABEL, RECENTER_EVENT};
 const TRAY_ID: &str = "main";
 /// Swallowed by the black hole (tray click): the island stays hidden, even across restarts.
 pub const HIDDEN_KEY: &str = "island.hidden";
+pub const AUTOSTART_CHANGED_EVENT: &str = "autostart://changed";
 
 /// Menu items kept around so their labels can follow the UI language.
 struct TrayItems {
@@ -26,7 +27,11 @@ struct TrayItems {
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let t = |key| i18n::t(app, key);
-    let autostart_on = crate::autostart::is_enabled(app);
+    let autostart_on = if cfg!(feature = "store") {
+        false
+    } else {
+        crate::autostart::is_enabled(app)
+    };
     let autostart = CheckMenuItem::with_id(
         app,
         "autostart",
@@ -84,9 +89,12 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "toggle" => toggle_hidden(app),
             "autostart" => {
-                let enabled = crate::autostart::is_enabled(app);
-                let now = crate::autostart::set(app, !enabled).unwrap_or(enabled);
-                let _ = autostart.set_checked(now);
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    let enabled = crate::autostart::is_enabled(&handle);
+                    let now = crate::autostart::set(&handle, !enabled).unwrap_or(enabled);
+                    sync_autostart(&handle, now);
+                });
             }
             "settings" => {
                 let _ = crate::settings::open(app);
@@ -204,6 +212,17 @@ fn update_label(app: &AppHandle, version: &str) -> String {
     i18n::t(app, "tray.update").replace("{version}", version)
 }
 
+/// Keeps the tray checkmark and open settings pages aligned with autostart state.
+pub fn sync_autostart(app: &AppHandle, enabled: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(items) = handle.try_state::<TrayItems>() {
+            let _ = items.autostart.set_checked(enabled);
+        }
+    });
+    let _ = app.emit(AUTOSTART_CHANGED_EVENT, enabled);
+}
+
 /// Register autostart the first time the installed app runs.
 pub fn enable_autostart_on_first_run(app: &AppHandle) {
     if cfg!(debug_assertions) {
@@ -222,5 +241,6 @@ pub fn enable_autostart_on_first_run(app: &AppHandle) {
     let _ = std::fs::create_dir_all(&dir);
     if crate::autostart::set(app, true).is_ok() {
         let _ = std::fs::write(marker, b"1");
+        sync_autostart(app, true);
     }
 }

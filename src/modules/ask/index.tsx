@@ -5,6 +5,7 @@
  * and files dropped on it (or sent from the shelf) become attachments.
  * Backend: `src-tauri/src/providers/ask/`.
  */
+import { BotIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { useProvider } from "../../core/bridge";
 import { useT } from "../../core/i18n";
@@ -12,6 +13,8 @@ import type { IslandModule, ModuleView } from "../../core/types";
 import { ClaudeIcon } from "../ai-agents/claude/ClaudeIcon";
 import { AskPanel, statusText } from "./components/AskPanel";
 import { ASK_PROVIDER, type AskState, CLAUDE_ORANGE, pendingAttachments } from "./store";
+
+const OLLAMA_BLUE = "#0A84FF";
 
 export const askModule: IslandModule = {
 	id: "ask",
@@ -27,30 +30,32 @@ export const askModule: IslandModule = {
 		const attachments = pendingAttachments.use();
 		const t = useT();
 		const running = !!state?.running;
+		const isOllama = state?.backend === "ollama";
+		const accent = isOllama ? OLLAMA_BLUE : CLAUDE_ORANGE;
 		const messages = state?.messages.length ?? 0;
 
 		const glyph = (size: number) => (
 			<motion.span
-				style={{ color: CLAUDE_ORANGE, display: "grid" }}
+				style={{ color: accent, display: "grid" }}
 				animate={running ? { rotate: 360 } : { rotate: 0 }}
 				transition={running ? { duration: 2.4, repeat: Infinity, ease: "linear" } : { duration: 0.3 }}
 			>
-				<ClaudeIcon size={size} />
+				{isOllama ? <BotIcon size={size} /> : <ClaudeIcon size={size} />}
 			</motion.span>
 		);
 
 		return {
-			// While Claude answers, it holds a spot in the compact island.
+			// While Claude/Ollama answers, it holds a spot in the compact island.
 			active: running,
 			priority: 60,
-			accent: CLAUDE_ORANGE,
+			accent,
 			icon: glyph(16),
 			compact: running
 				? {
 						left: (
 							<>
 								{glyph(18)}
-								<span className="text-[13px] font-[650]">Claude</span>
+								<span className="text-[13px] font-[650]">{isOllama ? "Ollama" : "Claude"}</span>
 							</>
 						),
 						right: (

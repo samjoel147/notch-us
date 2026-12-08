@@ -2,20 +2,28 @@ import { Disc3Icon, MusicIcon, QuoteIcon, SparklesIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { Marquee } from "../../../components/Marquee";
+import { useAppearance } from "../../../core/appearance";
 import { cn } from "../../../core/cn";
-import { useT } from "../../../core/i18n";
+import { type MessageKey, useT } from "../../../core/i18n";
 import { setSetting, useSetting } from "../../../core/settings";
+import { getThemeDef } from "../../../core/theme";
 import { normalizeMediaSession } from "../core/MediaSessionNormalizer";
-import { selectActiveSession } from "../core/SessionPriorityEngine";
+import {
+	getSessionGraceRemainingMs,
+	recordInteraction,
+	resolveMusicStateForSession,
+	selectActiveSession,
+} from "../core/SessionPriorityEngine";
 import { useLyrics } from "../hooks/useLyrics";
 import { type MusicState, musicAction, setVolume, useLivePosition } from "../hooks/useMusic";
 import { closePip, openPip, usePipOpen } from "../hooks/usePip";
 import { getProviderDefinition } from "../providers/registry";
 import { musicSettings } from "../settings";
-import { MusicThemeProvider, useMusicAtmosphere, useMusicTheme } from "../themes/theme.provider";
+import { MusicThemeProvider, useMusicAtmosphere, useMusicMaterial, useMusicTheme } from "../themes/theme.provider";
 import { type ArtworkPalette, extractArtworkPalette } from "../visuals/ArtworkPaletteEngine";
 import { FluidMeshCanvas } from "../visuals/FluidMeshCanvas";
 import { type AmbientSceneId, useSonoraEngine } from "../visuals/SonoraEngine";
+import { resolveThemeTokens } from "../visuals/ThemeTokenResolver";
 import { Artwork } from "./Artwork";
 import { FingerprintVisualizer } from "./FingerprintVisualizer";
 import { MusicControls } from "./MusicControls";
@@ -24,12 +32,12 @@ import { SonoraLyricsStage } from "./SonoraLyricsStage";
 import { VolumeSlider, VolumeSliders } from "./VolumeSliders";
 import { useMirrorVideo, YouTubeMirror } from "./YouTubeMirror";
 
-const SCENES: { id: AmbientSceneId; label: string }[] = [
-	{ id: "aurora", label: "Aurora" },
-	{ id: "nebula", label: "Nebula" },
-	{ id: "ocean", label: "Ocean" },
-	{ id: "pulse", label: "Pulse" },
-	{ id: "minimal", label: "Minimal" },
+const SCENES: { id: AmbientSceneId; labelKey: MessageKey }[] = [
+	{ id: "aurora", labelKey: "music.scenes.aurora" },
+	{ id: "nebula", labelKey: "music.scenes.nebula" },
+	{ id: "ocean", labelKey: "music.scenes.ocean" },
+	{ id: "pulse", labelKey: "music.scenes.pulse" },
+	{ id: "minimal", labelKey: "music.scenes.minimal" },
 ];
 
 export type MusicExperienceMode = "minimal" | "immersive" | "compact";
@@ -49,8 +57,18 @@ export function MusicPanel({
 }: MusicPanelProps) {
 	const position = useLivePosition(music);
 	const pinned = usePipOpen();
+	const [, forceGraceTick] = useState(0);
 	const normalized = normalizeMediaSession(music, position);
 	const session = selectActiveSession(normalized, pinned);
+	const graceMs = getSessionGraceRemainingMs(normalized, pinned);
+
+	useEffect(() => {
+		if (graceMs <= 0) return;
+		const timer = window.setTimeout(() => forceGraceTick((n) => n + 1), graceMs + 50);
+		return () => window.clearTimeout(timer);
+	}, [graceMs]);
+
+	const syncedMusic = music && session ? resolveMusicStateForSession(music, session) : music;
 	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
 
 	// Asynchronously extract and harmonize artwork palette
@@ -91,8 +109,9 @@ export function MusicPanel({
 			isPlaying={session?.playback.status === "playing"}
 		>
 			<MusicPanelContent
-				music={music}
+				music={syncedMusic}
 				session={session}
+				palette={palette}
 				provider={provider}
 				showVisualizer={showVisualizer}
 				mode={mode}
@@ -104,21 +123,26 @@ export function MusicPanel({
 function MusicPanelContent({
 	music,
 	session,
+	palette,
 	provider,
 	showVisualizer,
 	mode,
 }: {
 	music: MusicState | undefined;
 	session: ReturnType<typeof selectActiveSession>;
+	palette: ArtworkPalette;
 	provider: ReturnType<typeof getProviderDefinition>;
 	showVisualizer: boolean;
 	mode: MusicExperienceMode;
 }) {
 	const theme = useMusicTheme();
+	const material = useMusicMaterial();
 	const atmosphere = useMusicAtmosphere();
+	const look = useAppearance();
 	const t = useT();
 	const pinned = usePipOpen();
 	const videoEnabled = useSetting(musicSettings.video);
+	const themeSetting = useSetting(musicSettings.theme);
 	const glowSetting = useSetting(musicSettings.glowIntensity) || "vibrant";
 	const ambientScene = (useSetting(musicSettings.ambientScene) || "aurora") as AmbientSceneId;
 	const mirror = useMirrorVideo(music?.youtubeId);
@@ -128,7 +152,15 @@ function MusicPanelContent({
 	const rootRef = useRef<HTMLDivElement>(null);
 	const isPlaying = session?.playback.status === "playing";
 	const { subscribeFrame } = useSonoraEngine(Boolean(isPlaying), rootRef);
-	const { activeIndex, lines, hasLyrics } = useLyrics(music, session?.playback.position ?? 0);
+	const { activeIndex, lines, plainLyrics, hasLyrics } = useLyrics(music, session?.playback.position ?? 0);
+
+	const resolvedAutoTokens = resolveThemeTokens(getThemeDef(look.theme, theme.mode !== "light"), palette, provider);
+	const effectiveAccent = themeSetting === "auto" ? resolvedAutoTokens.accent : theme.accentPrimary;
+	const effectiveSurface = themeSetting === "auto" ? resolvedAutoTokens.surface : theme.surface;
+
+	const markInteracted = () => {
+		if (session) recordInteraction(session.sessionId);
+	};
 
 	const glowOpacity =
 		glowSetting === "off"
@@ -149,8 +181,25 @@ function MusicPanelContent({
 	if (!music?.available || !session) {
 		const activeApps = music?.apps ?? [];
 		return (
-			<div className="notch-music-player">
-				<div className="notch-music-player__container flex-col justify-between py-1">
+			<div
+				className="notch-music-player"
+				style={
+					{
+						"--music-bg": material.style.backgroundColor ?? theme.background,
+						"--music-surface": effectiveSurface,
+						"--music-border": material.style.borderColor ?? theme.border,
+						"--music-card-shadow": [material.style.boxShadow, theme.cardShadow].filter(Boolean).join(", "),
+					} as React.CSSProperties
+				}
+			>
+				<div
+					className={cn(
+						"notch-music-player__container flex-col justify-between py-1.5",
+						material.className,
+						theme.blur,
+					)}
+					style={{ backgroundImage: material.style.backgroundImage }}
+				>
 					<div className="flex items-center justify-between w-full">
 						<div
 							className="flex items-center gap-2.5 text-[13.5px] font-semibold transition-colors duration-200"
@@ -175,7 +224,7 @@ function MusicPanelContent({
 							data-no-drag
 						>
 							<span className="text-[11px] font-medium tracking-tight" style={{ color: theme.textMuted }}>
-								{t("music.mixer") || "Audio mixer"}
+								{t("music.mixer")}
 							</span>
 							<div className="flex max-h-16 flex-wrap items-center gap-2 overflow-y-auto">
 								{activeApps.map((app) => (
@@ -190,14 +239,14 @@ function MusicPanelContent({
 												<MusicIcon size={12} />
 											)
 										}
-										onChange={(change) => setVolume({ target: "pid", pid: app.pid, ...change })}
+										onChange={(change) => setVolume({ target: "pid", pid: app.pid, ...change }).catch(() => {})}
 									/>
 								))}
 							</div>
 						</div>
 					) : (
 						<div className="text-[11.5px] pb-1 w-full text-center" style={{ color: theme.textMuted }}>
-							{t("music.noAudioApps") || "No applications currently playing sound"}
+							{t("music.noAudioApps")}
 						</div>
 					)}
 				</div>
@@ -207,6 +256,7 @@ function MusicPanelContent({
 
 	const openPlayer = (e?: MouseEvent) => {
 		e?.stopPropagation();
+		markInteracted();
 		musicAction("focus");
 	};
 
@@ -221,22 +271,26 @@ function MusicPanelContent({
 			className="notch-music-player"
 			style={
 				{
-					"--accent": theme.accentPrimary,
-					"--play-glow": `${theme.accentPrimary}60`,
-					"--artwork-glow": theme.accentPrimary,
+					"--accent": effectiveAccent,
+					"--play-glow": `${effectiveAccent}60`,
+					"--artwork-glow": effectiveAccent,
 					"--player-text": theme.textPrimary,
 					"--player-text-dim": theme.textSecondary,
 					"--player-text-muted": theme.textMuted,
-					"--player-border": theme.border,
+					"--player-border": material.style.borderColor ?? theme.border,
 					"--player-card": theme.controlSurface,
 					"--player-specular": theme.rimSpecular,
+					"--music-bg": material.style.backgroundColor ?? theme.background,
+					"--music-surface": effectiveSurface,
+					"--music-border": material.style.borderColor ?? theme.border,
+					"--music-card-shadow": [material.style.boxShadow, theme.cardShadow].filter(Boolean).join(", "),
 				} as React.CSSProperties
 			}
 		>
 			<div className="notch-music-player__container">
 				{/* ================= 4-LAYER ATMOSPHERE ENGINE COMPOSITION ================= */}
 				{/* LAYER 2: Living Album Universe — Scene-Reactive Atmospheric Canvas */}
-				{glowOpacity > 0 && (
+				{mode !== "minimal" && glowOpacity > 0 && (
 					<FluidMeshCanvas
 						primaryColor={atmosphere.primaryColor}
 						secondaryColor={atmosphere.secondaryColor}
@@ -337,7 +391,13 @@ function MusicPanelContent({
 						{/* Track Title, Artist & Interactive Lyrics Stage */}
 						<div className="notch-music-player__metadata">
 							{showLyrics && hasLyrics ? (
-								<SonoraLyricsStage lines={lines} activeIndex={activeIndex} canSeek={session.capabilities.canSeek} />
+								<SonoraLyricsStage
+									lines={lines}
+									plainLyrics={plainLyrics}
+									activeIndex={activeIndex}
+									canSeek={session.capabilities.canSeek}
+									cinematic={mode === "immersive"}
+								/>
 							) : (
 								<AnimatePresence mode="popLayout" initial={false}>
 									<motion.div
@@ -379,8 +439,11 @@ function MusicPanelContent({
 										"grid size-6.5 place-items-center rounded-full text-text-dim hover:text-text hover:bg-card active:scale-95 transition-all cursor-pointer",
 										showLyrics && "text-accent bg-accent/15",
 									)}
-									title={showLyrics ? "Show track metadata" : "Interactive Lyrics Stage"}
-									onClick={() => setShowLyrics((v) => !v)}
+									title={t("music.lyrics.toggle")}
+									onClick={() => {
+										markInteracted();
+										setShowLyrics((v) => !v);
+									}}
 								>
 									<QuoteIcon size={12} />
 								</button>
@@ -393,25 +456,31 @@ function MusicPanelContent({
 										"grid size-6.5 place-items-center rounded-full text-text-dim hover:text-text hover:bg-card active:scale-95 transition-all cursor-pointer",
 										vinylMode && "text-accent bg-accent/15",
 									)}
-									title={vinylMode ? "Square artwork" : "Vinyl disc mode"}
-									onClick={() => setVinylMode((v) => !v)}
+									title={t("music.title")}
+									onClick={() => {
+										markInteracted();
+										setVinylMode((v) => !v);
+									}}
 								>
 									<Disc3Icon size={12} />
 								</button>
 							)}
 
-							<button
-								type="button"
-								className="grid size-6.5 place-items-center rounded-full bg-card/80 border border-hairline text-accent hover:border-accent/50 active:scale-95 transition-all cursor-pointer"
-								title={`Sonora Scene: ${SCENES.find((s) => s.id === ambientScene)?.label ?? "Aurora"} (click to switch)`}
-								onClick={() => {
-									const idx = SCENES.findIndex((s) => s.id === ambientScene);
-									const next = SCENES[(idx + 1) % SCENES.length];
-									setSetting(musicSettings.ambientScene, next.id);
-								}}
-							>
-								<SparklesIcon size={11} />
-							</button>
+							{mode !== "minimal" && (
+								<button
+									type="button"
+									className="grid size-6.5 place-items-center rounded-full bg-card/80 border border-hairline text-accent hover:border-accent/50 active:scale-95 transition-all cursor-pointer"
+									title={`${t("music.ambientScene.label")}: ${t(SCENES.find((s) => s.id === ambientScene)?.labelKey ?? "music.scenes.aurora")}`}
+									onClick={() => {
+										markInteracted();
+										const idx = SCENES.findIndex((s) => s.id === ambientScene);
+										const next = SCENES[(idx + 1) % SCENES.length];
+										setSetting(musicSettings.ambientScene, next.id);
+									}}
+								>
+									<SparklesIcon size={11} />
+								</button>
+							)}
 
 							{showVisualizer && (
 								<FingerprintVisualizer
@@ -468,7 +537,7 @@ function MusicPanelContent({
 
 						{/* Volume Control Group (isolated from window dragging) */}
 						<div className="flex min-w-0 flex-1 justify-end gap-1.5 items-center shrink-0 h-full" data-no-drag>
-							<VolumeSliders music={music} />
+							<VolumeSliders music={music} onInteract={markInteracted} />
 						</div>
 					</div>
 				</div>

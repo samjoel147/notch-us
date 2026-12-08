@@ -1,10 +1,10 @@
-# Política de Privacidade — Island for Windows
+# Política de Privacidade — Notch Us
 
-*Última atualização: 26 de outubro de 2026*
+*Última atualização: 8 de dezembro de 2026*
 
-Island for Windows ("o app") é um app de desktop gratuito e de código aberto, publicado em [github.com/HeyyCzer/windows-island](https://github.com/HeyyCzer/windows-island). Esta política explica quais dados o app acessa, para onde eles vão e como removê-los.
+Notch Us ("o app") é um app de desktop gratuito e de código aberto, publicado em [github.com/samjoel147/notch-us](https://github.com/samjoel147/notch-us). Esta política explica quais dados o app acessa, para onde eles vão e como removê-los.
 
-Esta é uma tradução da [versão em inglês](https://island.heyyczer.com/privacy/). Se houver qualquer diferença entre as duas, vale a versão em inglês.
+Esta é uma tradução da [versão em inglês](https://samjoel147.github.io/notch-us/privacy/). Se houver qualquer diferença entre as duas, vale a versão em inglês.
 
 ## Resumo
 
@@ -20,10 +20,11 @@ Esta é uma tradução da [versão em inglês](https://island.heyyczer.com/priva
 | Configurações | `%APPDATA%\com.heyyczer.dynamicisland\settings.json` | Lembrar suas preferências |
 | Tokens e links privados (refresh tokens do Google Agenda e do Spotify, token do GitHub, URLs de feeds de agenda privados) | Gerenciador de Credenciais do Windows | Manter segredos fora de arquivos de texto |
 | Itens da prateleira (caminhos dos arquivos que você soltou, não os arquivos) | `%APPDATA%\com.heyyczer.dynamicisland\shelf.json` | Manter a prateleira entre reinícios |
+| Plugins instalados, lista de fontes, hashes de arquivos, permissões concedidas e armazenamento próprio de cada plugin | `%APPDATA%\com.heyyczer.dynamicisland\plugins\` | Executar plugins que você escolheu instalar, verificar a integridade dos arquivos e guardar suas configurações/dados |
 | Prints e anexos do Pergunte ao Claude, imagens da área de transferência | `%APPDATA%\com.heyyczer.dynamicisland\` e, quando você escolhe guardar uma imagem, *Imagens\Capturas de Tela* | Anexar a uma pergunta ou deixar você arrastar para fora |
 | Eventos da agenda, texto da área de transferência, notificações espelhadas, o que está tocando, estatísticas do sistema, o texto lido da tela pelo Procurar na tela | Só na memória | Mostrar na ilha; somem quando o app fecha |
 
-O app lê, sem enviar para lugar nenhum, informações que o Windows e outros apps já guardam no seu computador: dados de reprodução de mídia, notificações do Windows (só depois que você ativa o módulo Notificações), a área de transferência (o que é copiado por gerenciadores de senha é ignorado), bateria, volume, dispositivos Bluetooth, contadores de desempenho e as transcrições e configurações locais do Claude Code em `~/.claude`.
+O app lê, sem enviar para lugar nenhum, informações que o Windows e outros apps já guardam no seu computador: dados de reprodução de mídia, notificações do Windows (só depois que você ativa o módulo Notificações), a área de transferência (o que é copiado por gerenciadores de senha é ignorado), bateria, volume, dispositivos Bluetooth, contadores de desempenho e o estado local dos agentes de código com IA **Claude Code** (`~/.claude`), **Antigravity** (logs de sessão e servidor de linguagem local) e **Codex** (`~/.codex`).
 
 ## Como seus dados são protegidos
 
@@ -37,7 +38,7 @@ Como o app não tem servidor, nenhum dado seu chega até nós, então não exist
 - **Só local.** Os servidores internos do app (a API local, a ponte do Claude Code e o retorno do login) escutam só em `127.0.0.1` e não podem ser acessados pela sua rede nem pela internet.
 - **Área de transferência sensível ignorada.** O que gerenciadores de senha marcam como privado nunca é lido, e as imagens da área de transferência salvas para arrastar são apagadas toda vez que o app inicia.
 - **Revogação.** **Desconectar** revoga o token junto ao Google e o apaga do seu computador.
-- **Código aberto.** Todo o código do app é público em [github.com/HeyyCzer/windows-island](https://github.com/HeyyCzer/windows-island), então qualquer pessoa pode conferir como os dados são tratados. Problemas de segurança podem ser relatados pelas issues do repositório.
+- **Código aberto.** Todo o código do app é público em [github.com/samjoel147/notch-us](https://github.com/samjoel147/notch-us), então qualquer pessoa pode conferir como os dados são tratados. Problemas de segurança podem ser relatados pelas issues do repositório.
 
 ## Serviços online
 
@@ -73,11 +74,22 @@ Os links de agenda que você adiciona são baixados direto do servidor que os ho
 
 Para contar as issues abertas dos repositórios que você acompanha, o app chama `api.github.com`, de forma anônima ou com o seu login do GitHub CLI ou um token que você fornecer (guardado no Gerenciador de Credenciais do Windows).
 
-### Claude Code e Anthropic
+### Agentes de IA (Claude Code, Antigravity, Codex) e Anthropic
 
-- **Limites do plano:** o app envia o token OAuth que o Claude Code já guarda em `~/.claude/.credentials.json` somente para `api.anthropic.com`, para ler seus limites de uso.
-- **Pergunte ao Claude:** as perguntas, e qualquer print ou arquivo que você anexar, são passados para o Claude Code CLI (`claude -p`) instalado no seu computador, que os envia à Anthropic na sua própria conta do Claude. A [política de privacidade da Anthropic](https://www.anthropic.com/legal/privacy) se aplica a isso.
-- **Integração:** quando você a ativa, o app adiciona hooks e uma ponte de statusline em `~/.claude/settings.json` (com backup). Eles enviam o status das sessões só para o próprio app, em `127.0.0.1`.
+- **Claude Code:**
+  - **Limites do plano:** o app envia o token OAuth que o Claude Code já guarda em `~/.claude/.credentials.json` somente para `api.anthropic.com`, para ler seus limites de uso.
+  - **Pergunte ao Claude:** as perguntas, e qualquer print ou arquivo que você anexar, são passados para o Claude Code CLI (`claude -p`) instalado no seu computador, que os envia à Anthropic na sua própria conta do Claude. A [política de privacidade da Anthropic](https://www.anthropic.com/legal/privacy) se aplica a isso.
+  - **Integração:** quando você a ativa, o app adiciona hooks e uma ponte de statusline em `~/.claude/settings.json` (com backup). Eles enviam o status das sessões só para o próprio app, em `127.0.0.1`.
+- **Antigravity:** lê os logs de sessão locais do Antigravity e se comunica apenas com o servidor de linguagem local do Antigravity rodando em `127.0.0.1` no seu computador para exibir o status do turno, contagem de tokens e cota. Nada é enviado pelo app para servidores externos.
+- **Codex:** lê arquivos locais de sessão/rollout do Codex CLI em `~/.codex` no seu computador para exibir turnos ativos e uso. Nada é enviado para fora pelo app.
+
+### Plugins e fontes de terceiros
+
+Plugins são opcionais e rodam em iframes isolados (sandbox) sem acesso direto à rede nem ao armazenamento local.
+
+- **Fontes e marketplace:** quando você adiciona uma fonte de plugins (como um repositório GitHub ou uma URL HTTPS de `island-plugins.json`), o app busca esse índice e os pacotes que você instala diretamente dessa fonte por HTTPS (verificando os hashes SHA-256 e bloqueando endereços de rede privados/locais).
+- **Permissões:** um plugin só pode acessar os recursos que você aprovar antes de instalar — `network:<host>` (requisições HTTPS para hosts públicos declarados), `fs:read:<pattern>` (leitura de arquivos correspondentes em `$HOME`, `$APPDATA`, `$LOCALAPPDATA` ou `$DOCUMENTS`), `clipboard:read` / `clipboard:write`, `open-url`, ou `provider:music` / `provider:monitor`.
+- **Código de terceiros:** fontes e plugins são publicados pelos seus respectivos autores, não pelo Notch Us, e as políticas de privacidade desses serviços se aplicam quando você concede acesso `network:<host>` a um plugin.
 
 ### YouTube
 
@@ -98,6 +110,7 @@ Quando o app fala com Google, Spotify, GitHub, Anthropic ou YouTube, essas empre
 ## Apagando seus dados
 
 - Desconecte o Google Agenda ou o Spotify, ou remova tokens do GitHub e feeds, em **Configurações**.
+- Remova plugins instalados e fontes de terceiros em **Configurações → Plugins** (o que também apaga os dados e configurações salvos de cada plugin).
 - Desinstale o app e apague `%APPDATA%\com.heyyczer.dynamicisland`.
 - Desativar a integração com o Claude Code em **Configurações** restaura o seu `~/.claude/settings.json` anterior.
 
@@ -111,4 +124,4 @@ Alterações nesta política são publicadas neste arquivo, com a data no topo a
 
 ## Contato
 
-Dúvidas ou pedidos: abra uma issue em [github.com/HeyyCzer/windows-island/issues](https://github.com/HeyyCzer/windows-island/issues).
+Dúvidas ou pedidos: abra uma issue em [github.com/samjoel147/notch-us/issues](https://github.com/samjoel147/notch-us/issues).

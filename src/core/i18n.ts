@@ -13,6 +13,12 @@ import { useEffect, useSyncExternalStore } from "react";
 import en from "../locales/en.json5";
 import type { MessageKey } from "../locales/keys.gen";
 import { command } from "./bridge";
+import {
+	getPluginMessages,
+	getPluginMessagesVersion,
+	setPluginMessages,
+	subscribePluginMessages,
+} from "./plugins/messages";
 import { readSetting, type SettingDef, useSettings } from "./settings";
 
 export type { MessageKey };
@@ -64,24 +70,7 @@ export function resolveLocale(pref: LanguagePref): string {
 
 export type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
-/**
- * Plugins' strings, by locale, under `plugin.<id>.<key>` (see
- * `core/plugins/store.ts`). They go through the same `t()` as the app's own,
- * so a plugin module's title renders wherever a module title does.
- */
-let pluginMessages: Record<string, Record<string, string>> = {};
-let pluginMessagesVersion = 0;
-const pluginMessageListeners = new Set<() => void>();
-const subscribePluginMessages = (l: () => void) => {
-	pluginMessageListeners.add(l);
-	return () => void pluginMessageListeners.delete(l);
-};
-
-export function setPluginMessages(messages: Record<string, Record<string, string>>) {
-	pluginMessages = messages;
-	pluginMessagesVersion++;
-	for (const l of pluginMessageListeners) l();
-}
+export { setPluginMessages };
 
 /** The best of `available` for `locale`: exact, then same language, else English. */
 export function matchLocale(locale: string, available: string[]): string[] {
@@ -93,6 +82,7 @@ export function matchLocale(locale: string, available: string[]): string[] {
 
 export function translator(locale: string): Translate {
 	const messages: Messages = locales[locale]?.messages ?? en;
+	const pluginMessages = getPluginMessages();
 	const plugin = matchLocale(locale, Object.keys(pluginMessages)).map((code) => pluginMessages[code] ?? {});
 	const fromPlugins = (key: string) => {
 		for (const m of plugin) if (key in m) return m[key];
@@ -110,7 +100,7 @@ export function useLocale(): string {
 
 /** `t()` for the active language; re-renders when it changes (or plugins do). */
 export function useT(): Translate {
-	useSyncExternalStore(subscribePluginMessages, () => pluginMessagesVersion);
+	useSyncExternalStore(subscribePluginMessages, getPluginMessagesVersion);
 	return translator(useLocale());
 }
 

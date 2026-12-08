@@ -14,9 +14,9 @@
     "windows": [
       {
         "label": "island",
-        "title": "Island for Windows",
+        "title": "Notch Us",
         "width": 820,
-        "height": 640,
+        "height": 740,
         "x": 0,
         "y": 0,
         "decorations": false,
@@ -55,7 +55,7 @@
         "installerHooks": "./windows/hooks.nsh"
       }
     },
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": true
   },
   "plugins": {
     "updater": {

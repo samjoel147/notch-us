@@ -1,4 +1,12 @@
 @import "tailwindcss";
+@custom-variant dark (
+	&:where(
+		[data-light="false"],
+		[data-light="false"] *,
+		[data-settings-force-dark="true"],
+		[data-settings-force-dark="true"] *
+	)
+);
 
 /* Design tokens as Tailwind colors. `inline` keeps them pointing at the vars, so a
    local override (e.g. the music panel's `--accent`) still flows into utilities. */
@@ -319,8 +327,8 @@
 		inset 0 1px 0 rgba(52, 211, 153, 0.25);
 }
 
-/* Solid light: 100% opaque architectural white, zero desktop bleed */
-:root[data-theme="light"] .bg-island {
+/* Solid light: 100% opaque architectural white when native glass is off */
+:root[data-theme="light"]:not([data-glass-active="true"]) .bg-island {
 	background-color: #ffffff;
 	backdrop-filter: none;
 	-webkit-backdrop-filter: none;
@@ -331,6 +339,19 @@
 	background-color: rgba(255, 255, 255, 0.74);
 	backdrop-filter: blur(28px) saturate(160%);
 	-webkit-backdrop-filter: blur(28px) saturate(160%);
+}
+
+/* Windows 10 fallback: glass themes stay solid when DWM host backdrop is unsupported */
+:root[data-glass-supported="false"][data-theme="glass-dark"] {
+	--island: rgb(18, 20, 30);
+}
+:root[data-glass-supported="false"][data-theme="glass-light"] {
+	--island: #f8fafc;
+}
+:root[data-glass-supported="false"][data-theme="glass-light"] .bg-island {
+	background-color: #f8fafc;
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
 }
 
 /* Map white background fractions to clean subtle translucent dark surfaces */
@@ -393,7 +414,7 @@
 	color: #141417;
 }
 
-:root[data-light="true"] .hover\:text-white:hover {
+:root[data-light="true"] .hover\:text-white:not([data-close-btn]):hover {
 	color: #141417;
 }
 
@@ -439,45 +460,127 @@ html:has([data-settings]),
 body:has([data-settings]) {
 	background: var(--island, #0c0c10);
 }
+html:has([data-settings][data-settings-force-dark="true"]),
+body:has([data-settings][data-settings-force-dark="true"]) {
+	background: #0c0c10;
+}
+
+/* Settings window in glass-light auto mode uses a crisp solid ceramic surface */
+:root[data-theme="glass-light"] [data-settings][data-settings-force-dark="false"].bg-island {
+	background-color: #f4f6fa;
+}
+:root[data-theme="glass-light"] [data-settings][data-settings-force-dark="false"] main.bg-card {
+	background-color: #ffffff;
+	box-shadow: none;
+}
 
 /* Settings window: Supports both dynamic island theme matching and force-dark mode */
-html:root [data-settings][data-settings-force-dark="true"] {
+:root [data-settings][data-settings-force-dark="true"] {
+	color-scheme: dark;
+	--island: #0c0c10;
 	--text: #f5f5f7;
 	--text-dim: rgba(245, 245, 247, 0.7);
 	--text-faint: rgba(245, 245, 247, 0.5);
 	--hairline: rgba(255, 255, 255, 0.08);
 	--card: rgba(255, 255, 255, 0.055);
+	--accent: #a0a4ff;
+	--danger: #ff6b63;
+	--ok: #34c759;
+	--warn: #ffbd2e;
 	--surface-control: rgba(255, 255, 255, 0.08);
 	color: #f5f5f7;
 }
 
-html:root [data-settings][data-settings-force-dark="true"] * {
-	--text: #f5f5f7;
-	--text-dim: rgba(245, 245, 247, 0.7);
-	--text-faint: rgba(245, 245, 247, 0.5);
+:root [data-settings][data-settings-force-dark="true"].bg-island,
+:root [data-settings][data-settings-force-dark="true"] .bg-island {
+	background-color: #0c0c10;
 }
 
-html:root [data-settings][data-settings-force-dark="true"] .text-text {
+:root [data-settings][data-settings-force-dark="true"] .bg-card {
+	background-color: rgba(255, 255, 255, 0.055);
+	box-shadow: none;
+	border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/3 {
+	background-color: rgba(255, 255, 255, 0.03);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/3\.5 {
+	background-color: rgba(255, 255, 255, 0.035);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/4 {
+	background-color: rgba(255, 255, 255, 0.04);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/5 {
+	background-color: rgba(255, 255, 255, 0.05);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/6 {
+	background-color: rgba(255, 255, 255, 0.06);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/7 {
+	background-color: rgba(255, 255, 255, 0.07);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/8 {
+	background-color: rgba(255, 255, 255, 0.08);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/9 {
+	background-color: rgba(255, 255, 255, 0.09);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/10 {
+	background-color: rgba(255, 255, 255, 0.1);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/12 {
+	background-color: rgba(255, 255, 255, 0.12);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/14 {
+	background-color: rgba(255, 255, 255, 0.14);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/15 {
+	background-color: rgba(255, 255, 255, 0.15);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/16 {
+	background-color: rgba(255, 255, 255, 0.16);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/18 {
+	background-color: rgba(255, 255, 255, 0.18);
+}
+:root [data-settings][data-settings-force-dark="true"] .bg-white\/20 {
+	background-color: rgba(255, 255, 255, 0.2);
+}
+
+:root [data-settings][data-settings-force-dark="true"] .hover\:bg-white\/5:hover {
+	background-color: rgba(255, 255, 255, 0.05);
+}
+:root [data-settings][data-settings-force-dark="true"] .hover\:bg-white\/7:hover {
+	background-color: rgba(255, 255, 255, 0.07);
+}
+:root [data-settings][data-settings-force-dark="true"] .hover\:bg-white\/8:hover {
+	background-color: rgba(255, 255, 255, 0.08);
+}
+:root [data-settings][data-settings-force-dark="true"] .hover\:bg-white\/10:hover {
+	background-color: rgba(255, 255, 255, 0.1);
+}
+:root [data-settings][data-settings-force-dark="true"] .hover\:bg-white\/15:hover {
+	background-color: rgba(255, 255, 255, 0.15);
+}
+:root [data-settings][data-settings-force-dark="true"] .border-white\/10 {
+	border-color: rgba(255, 255, 255, 0.1);
+}
+:root [data-settings][data-settings-force-dark="true"] .hover\:text-white:hover {
+	color: #ffffff;
+}
+:root [data-settings][data-settings-force-dark="true"] select option {
+	background-color: #16161c;
 	color: #f5f5f7;
 }
-
-html:root [data-settings][data-settings-force-dark="true"] .text-text-dim {
+:root [data-settings][data-settings-force-dark="true"] .text-text {
+	color: #f5f5f7;
+}
+:root [data-settings][data-settings-force-dark="true"] .text-text-dim {
 	color: rgba(245, 245, 247, 0.7);
 }
-
-html:root [data-settings][data-settings-force-dark="true"] .text-text-faint {
+:root [data-settings][data-settings-force-dark="true"] .text-text-faint {
 	color: rgba(245, 245, 247, 0.5);
-}
-
-:root[data-light="true"] [data-settings] .bg-white\/3,
-:root[data-light="true"] [data-settings] .bg-white\/3\.5,
-:root[data-light="true"] [data-settings] .bg-white\/4,
-:root[data-light="true"] [data-settings] .bg-white\/5,
-:root[data-light="true"] [data-settings] .bg-white\/6,
-:root[data-light="true"] [data-settings] .bg-white\/7,
-:root[data-light="true"] [data-settings] .bg-white\/8,
-:root[data-light="true"] [data-settings] .bg-white\/10 {
-	background-color: rgba(255, 255, 255, 0.04);
 }
 
 /* Browser preview wallpaper (never applied inside Tauri). */

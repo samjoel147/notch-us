@@ -2,31 +2,55 @@ import { MusicIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { Marquee } from "../../../components/Marquee";
+import { useT } from "../../../core/i18n";
 import { normalizeMediaSession } from "../core/MediaSessionNormalizer";
+import {
+	getSessionGraceRemainingMs,
+	resolveMusicStateForSession,
+	selectActiveSession,
+} from "../core/SessionPriorityEngine";
 import { formatTime, type MusicState, musicAction, useLivePosition } from "../hooks/useMusic";
+import { usePipOpen } from "../hooks/usePip";
 import { getProviderDefinition } from "../providers/registry";
 import { MusicThemeProvider, useMusicTheme } from "../themes/theme.provider";
 import { type ArtworkPalette, extractArtworkPalette } from "../visuals/ArtworkPaletteEngine";
 import { Artwork } from "./Artwork";
 import { MusicVisualizer } from "./MusicVisualizer";
 
+function useResolvedCompactMusic(music: MusicState) {
+	const position = useLivePosition(music);
+	const pinned = usePipOpen();
+	const [, forceGraceTick] = useState(0);
+	const normalized = normalizeMediaSession(music, position);
+	const session = selectActiveSession(normalized, pinned);
+	const graceMs = getSessionGraceRemainingMs(normalized, pinned);
+
+	useEffect(() => {
+		if (graceMs <= 0) return;
+		const timer = window.setTimeout(() => forceGraceTick((n) => n + 1), graceMs + 50);
+		return () => window.clearTimeout(timer);
+	}, [graceMs]);
+
+	const resolvedMusic = session ? resolveMusicStateForSession(music, session) : music;
+	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
+	return { resolvedMusic, session, provider, position: session?.playback.position ?? position };
+}
+
 /** Left slot of the compact Notch Pop capsule: artwork + provider badge + title over artist. */
 export function MusicCompactLeft({ music }: { music: MusicState }) {
-	const position = useLivePosition(music);
-	const session = normalizeMediaSession(music, position);
-	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
+	const { resolvedMusic, session, provider } = useResolvedCompactMusic(music);
 
 	const [palette, setPalette] = useState<ArtworkPalette | null>(null);
 
 	useEffect(() => {
 		let cancelled = false;
-		extractArtworkPalette(session?.metadata.artwork ?? music.thumbnail, provider.brandColor).then((p) => {
+		extractArtworkPalette(session?.metadata.artwork ?? resolvedMusic.thumbnail, provider.brandColor).then((p) => {
 			if (!cancelled) setPalette(p);
 		});
 		return () => {
 			cancelled = true;
 		};
-	}, [session?.metadata.artwork, music.thumbnail, provider.brandColor]);
+	}, [session?.metadata.artwork, resolvedMusic.thumbnail, provider.brandColor]);
 
 	return (
 		<MusicThemeProvider
@@ -37,9 +61,9 @@ export function MusicCompactLeft({ music }: { music: MusicState }) {
 			artworkSecondary={palette?.secondary}
 			artworkComplementary={palette?.complementary}
 			artworkBackgroundCompatible={palette?.backgroundCompatible}
-			isPlaying={music.playing}
+			isPlaying={resolvedMusic.playing}
 		>
-			<CompactLeftContent music={music} session={session} provider={provider} />
+			<CompactLeftContent music={resolvedMusic} session={session} provider={provider} />
 		</MusicThemeProvider>
 	);
 }
@@ -53,6 +77,7 @@ function CompactLeftContent({
 	session: ReturnType<typeof normalizeMediaSession>;
 	provider: ReturnType<typeof getProviderDefinition>;
 }) {
+	const t = useT();
 	const theme = useMusicTheme();
 
 	return (
@@ -82,7 +107,7 @@ function CompactLeftContent({
 				type="button"
 				data-no-drag
 				className="group/compactart relative flex-none cursor-pointer rounded-[9px]"
-				title={music.playing ? "Pause" : "Play"}
+				title={t(music.playing ? "music.controls.pause" : "music.controls.play")}
 				onClick={(e) => {
 					e.stopPropagation();
 					musicAction("toggle");
@@ -144,18 +169,16 @@ export function MusicCompactRight({
 	accent: string;
 	showVisualizer: boolean;
 }) {
-	const position = useLivePosition(music);
-	const session = normalizeMediaSession(music, position);
-	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
+	const { resolvedMusic, provider, position } = useResolvedCompactMusic(music);
 
 	return (
 		<MusicThemeProvider
 			providerBrandColor={provider.brandColor}
 			providerGlowColor={provider.glowColor}
-			isPlaying={music.playing}
+			isPlaying={resolvedMusic.playing}
 		>
 			<CompactRightContent
-				music={music}
+				music={resolvedMusic}
 				position={position}
 				provider={provider}
 				accent={accent}
@@ -178,6 +201,7 @@ function CompactRightContent({
 	accent: string;
 	showVisualizer: boolean;
 }) {
+	const t = useT();
 	const visualizerColor = provider.id !== "generic" ? provider.brandColor : accent;
 
 	return (
@@ -190,7 +214,7 @@ function CompactRightContent({
 					type="button"
 					data-no-drag
 					className="flex items-center justify-center cursor-pointer rounded-md p-1 -m-1 transition-transform active:scale-90 hover:bg-white/10"
-					title={music.playing ? "Pause" : "Play"}
+					title={t(music.playing ? "music.controls.pause" : "music.controls.play")}
 					onClick={(e) => {
 						e.stopPropagation();
 						musicAction("toggle");
@@ -205,21 +229,23 @@ function CompactRightContent({
 
 /** Idle State Mini Player: Sleek Obsidian notch pill when no music is actively playing */
 export function MusicIdleLeft() {
+	const t = useT();
 	return (
 		<div className="flex items-center gap-2 text-text-dim text-[12.5px] font-medium">
 			<div className="size-6 rounded-full bg-white/[0.08] grid place-items-center text-text-dim shadow-xs">
 				<MusicIcon size={12.5} />
 			</div>
-			<span>Music</span>
+			<span>{t("music.compact.title")}</span>
 		</div>
 	);
 }
 
 export function MusicIdleRight() {
+	const t = useT();
 	return (
 		<div className="flex items-center gap-1.5 text-text-faint text-[11px] font-mono">
 			<span className="size-1.5 rounded-full bg-emerald-500/80 animate-pulse" />
-			<span>Ready</span>
+			<span>{t("music.compact.ready")}</span>
 		</div>
 	);
 }

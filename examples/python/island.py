@@ -1,6 +1,6 @@
-"""Island for Windows client (standard library only).
+"""Notch Us client (standard library only).
 
-    from island import notify, activity, remove
+    from island import notify, activity, remove, status
     notify("Treino finalizado", subtitle="loss 0.031", icon="check", color="#30D158")
 """
 import json
@@ -8,7 +8,8 @@ import os
 import urllib.parse
 import urllib.request
 
-BASE_URL = f"http://127.0.0.1:{os.environ.get('DYNAMIC_ISLAND_PORT') or os.environ.get('WINDOWS_ISLAND_PORT', '5199')}"
+_PORT = os.environ.get("DYNAMIC_ISLAND_PORT") or os.environ.get("WINDOWS_ISLAND_PORT") or "5199"
+BASE_URL = f"http://127.0.0.1:{_PORT}"
 
 
 def _call(method, path, body=None):
@@ -33,7 +34,12 @@ def activity(id, title=None, subtitle=None, icon="info", color=None, progress=No
 
 
 def remove(id):
-    return _call("DELETE", f"/activity/{urllib.parse.quote(id)}")
+    return _call("DELETE", f"/activity/{urllib.parse.quote(id, safe='')}")
+
+
+def status():
+    """Return the current island status and active activities."""
+    return _call("GET", "/status")
 
 
 if __name__ == "__main__":

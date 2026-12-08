@@ -34,15 +34,20 @@ export function PluginBackgrounds() {
 		<div aria-hidden className="pointer-events-none fixed top-0 left-0 size-0 overflow-hidden opacity-0">
 			{runnable
 				.filter(({ plugin: p }) => p.manifest?.background && (p.manifest.persistent || awake.has(p.id)))
-				.map(({ key, reload, plugin: p }) => (
-					<PluginFrame
-						key={key}
-						plugin={p}
-						context="background"
-						src={`${pluginUrl(p.id, "__background.html")}${reload}`}
-						title={t(pluginKey(p.id, p.manifest?.name ?? p.id))}
-					/>
-				))}
+				.map(({ key, reload, plugin: p }) => {
+					const bg = p.manifest?.background ?? "";
+					const entry = bg.endsWith(".html") ? bg : "__background.html";
+					const wakeKey = p.manifest?.persistent ? key : `${key}:w${awake.get(p.id) ?? 0}`;
+					return (
+						<PluginFrame
+							key={wakeKey}
+							plugin={p}
+							context="background"
+							src={`${pluginUrl(p.id, entry)}${reload}`}
+							title={t(pluginKey(p.id, p.manifest?.name ?? p.id))}
+						/>
+					);
+				})}
 		</div>
 	);
 }

@@ -1,4 +1,4 @@
-import { MessageSquareReplyIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Button } from "../../../components/ui/button";
 import { Block, Desc, Row } from "../../../components/ui/card";
@@ -6,15 +6,13 @@ import { Input } from "../../../components/ui/form";
 import { Chip, Chips } from "../../../components/ui/text";
 import { providerAction, useProvider } from "../../../core/bridge";
 import { useT } from "../../../core/i18n";
-import { readSetting, setSetting, useSetting, useSettings } from "../../../core/settings";
-import { ToggleRow } from "../../../settings/components/Toggle";
+import { setSetting, useSetting } from "../../../core/settings";
 import { PLATFORMS } from "../platforms";
 import { notificationSettings } from "../settings";
 import { NOTIFICATIONS_PROVIDER, type NotificationsState } from "../types";
 
 export function NotificationsSettings() {
 	const t = useT();
-	const values = useSettings();
 	const state = useProvider<NotificationsState>(NOTIFICATIONS_PROVIDER);
 	const [busy, setBusy] = useState(false);
 	const [newChip, setNewChip] = useState("");
@@ -90,35 +88,13 @@ export function NotificationsSettings() {
 				)}
 			</Block>
 
-			{/* Multi-Source Messaging & Quick Reply Preferences */}
-			<Block>
-				<div className="flex items-center gap-2 mb-1">
-					<MessageSquareReplyIcon size={15} className="text-accent" />
-					<span className="text-[13px] font-[650] text-text">Messaging & Quick Reply</span>
-				</div>
-
-				<ToggleRow def={notificationSettings.quickReply} value={readSetting(values, notificationSettings.quickReply)} />
-				<ToggleRow
-					def={notificationSettings.smartClipboard}
-					value={readSetting(values, notificationSettings.smartClipboard)}
-				/>
-				<ToggleRow
-					def={notificationSettings.autoDismissOnReply}
-					value={readSetting(values, notificationSettings.autoDismissOnReply)}
-				/>
-				<ToggleRow
-					def={notificationSettings.platformBadges}
-					value={readSetting(values, notificationSettings.platformBadges)}
-				/>
-			</Block>
-
 			{/* Quick Reaction Pills Customizer */}
 			<Block>
 				<Row
 					label={t("notifications.settings.reactionPills.label")}
 					desc={t("notifications.settings.reactionPills.desc")}
 				>
-					<Button onClick={handleResetChips} title="Reset defaults">
+					<Button onClick={handleResetChips} title={t("notifications.reply.resetDefaults")}>
 						<RotateCcwIcon size={12} className="mr-1 inline" />
 						{t("notifications.settings.reactionPills.reset")}
 					</Button>
@@ -134,7 +110,7 @@ export function NotificationsSettings() {
 							<button
 								type="button"
 								className="grid size-4 place-items-center rounded-full text-text-dim hover:text-danger hover:bg-danger/10 transition-colors"
-								title="Remove reaction"
+								title={t("notifications.reply.removeReaction")}
 								onClick={() => handleRemoveChip(chip)}
 							>
 								<XIcon size={10} />
@@ -147,7 +123,7 @@ export function NotificationsSettings() {
 					<Input
 						className="flex-1"
 						value={newChip}
-						placeholder="Add custom reaction (e.g. 'On it!', 'Talk soon')..."
+						placeholder={t("notifications.reply.addPlaceholder")}
 						onChange={(e) => setNewChip(e.target.value)}
 					/>
 					<Button variant="primary" disabled={!newChip.trim()}>
@@ -176,7 +152,7 @@ export function NotificationsSettings() {
 							</div>
 							<div className="flex min-w-0 flex-1 flex-col">
 								<span className="truncate text-[12.5px] font-semibold text-text">{platform.name}</span>
-								<span className="text-[10px] text-ok font-medium">Quick Reply active</span>
+								<span className="text-[10px] text-ok font-medium">{t("notifications.reply.quickReplyActive")}</span>
 							</div>
 						</div>
 					))}

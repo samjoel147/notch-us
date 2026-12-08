@@ -77,6 +77,7 @@ function Bubble({
 	return (
 		<motion.button
 			className={bubble({ ambient })}
+			style={ambient ? { originY: 0, transformOrigin: "top center" } : undefined}
 			data-hit
 			data-glass
 			layout={layout}

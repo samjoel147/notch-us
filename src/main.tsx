@@ -6,15 +6,9 @@ import { startPlugins } from "./core/plugins/store";
 import { startSettings } from "./core/settings";
 import "./styles.css";
 
-startBridge();
-startSettings();
-
 // Same bundle for every window; pick the UI by window label
 // (or `#settings` / `#pip` when previewing in a browser).
 const label = isTauri ? getCurrentWindow().label : location.hash.slice(1) || "island";
-
-// The PiP window never shows plugins.
-if (label !== "pip") startPlugins();
 
 // No browser context menu (reload, inspect…) in release builds.
 if (import.meta.env.PROD) document.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -39,11 +33,20 @@ const showDevTools =
 	import.meta.env.DEV && !isTauri && label === "island" && !new URLSearchParams(location.search).has("demo");
 const DevTools = showDevTools && React.lazy(async () => ({ default: (await import("./dev/DevTools")).DevTools }));
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-	<React.StrictMode>
-		<React.Suspense>
-			<App />
-			{DevTools && <DevTools />}
-		</React.Suspense>
-	</React.StrictMode>,
-);
+async function mount() {
+	await startBridge();
+	await startSettings();
+	// The PiP window never shows plugins.
+	if (label !== "pip") void startPlugins();
+
+	ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+		<React.StrictMode>
+			<React.Suspense>
+				<App />
+				{DevTools && <DevTools />}
+			</React.Suspense>
+		</React.StrictMode>,
+	);
+}
+
+void mount();

@@ -68,8 +68,24 @@ export function useSonoraEngine(playing: boolean, rootRef: RefObject<HTMLElement
 		let phase = frameRef.current.phase;
 
 		let lastFrameAt = performance.now();
+		let lastDrawAt = 0;
+		let lastCssAt = 0;
+		let prevBassCss = "";
+		let prevEnergyCss = "";
+		let prevSparkleCss = "";
+		let prevStillnessCss = "";
+		let disposed = false;
+
 		const tick = () => {
+			raf = 0;
+			if (disposed || document.hidden) return;
 			const frameNow = performance.now();
+			// Cap to ~30fps to halve GPU/CPU work while keeping fluid motion.
+			if (frameNow - lastDrawAt < 30) {
+				raf = requestAnimationFrame(tick);
+				return;
+			}
+			lastDrawAt = frameNow;
 			const dtScale = Math.min(3, Math.max(0.25, (frameNow - lastFrameAt) / 16.6667));
 			lastFrameAt = frameNow;
 			t += dtScale;
@@ -121,11 +137,28 @@ export function useSonoraEngine(playing: boolean, rootRef: RefObject<HTMLElement
 			frameRef.current = nextFrame;
 
 			const el = rootRef.current;
-			if (el) {
-				el.style.setProperty("--sonora-bass", bass.toFixed(3));
-				el.style.setProperty("--sonora-energy", energy.toFixed(3));
-				el.style.setProperty("--sonora-sparkle", sparkle.toFixed(3));
-				el.style.setProperty("--sonora-stillness", stillness.toFixed(3));
+			if (el && frameNow - lastCssAt >= 48) {
+				lastCssAt = frameNow;
+				const b = bass.toFixed(2);
+				const e = energy.toFixed(2);
+				const s = sparkle.toFixed(2);
+				const st = stillness.toFixed(2);
+				if (b !== prevBassCss) {
+					prevBassCss = b;
+					el.style.setProperty("--sonora-bass", b);
+				}
+				if (e !== prevEnergyCss) {
+					prevEnergyCss = e;
+					el.style.setProperty("--sonora-energy", e);
+				}
+				if (s !== prevSparkleCss) {
+					prevSparkleCss = s;
+					el.style.setProperty("--sonora-sparkle", s);
+				}
+				if (st !== prevStillnessCss) {
+					prevStillnessCss = st;
+					el.style.setProperty("--sonora-stillness", st);
+				}
 			}
 
 			for (const cb of subscribers.current) {
@@ -138,8 +171,20 @@ export function useSonoraEngine(playing: boolean, rootRef: RefObject<HTMLElement
 			}
 		};
 
+		const onVisibility = () => {
+			if (!disposed && !document.hidden && !raf) {
+				lastFrameAt = performance.now();
+				raf = requestAnimationFrame(tick);
+			}
+		};
+		document.addEventListener("visibilitychange", onVisibility);
+
 		raf = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(raf);
+		return () => {
+			disposed = true;
+			document.removeEventListener("visibilitychange", onVisibility);
+			cancelAnimationFrame(raf);
+		};
 	}, [playing, rootRef]);
 
 	return {

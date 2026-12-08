@@ -3,7 +3,7 @@ import { Button, LinkButton } from "../../../components/ui/button";
 import { Block, Desc, Row } from "../../../components/ui/card";
 import { Input, Segmented, Select } from "../../../components/ui/form";
 import { command, providerAction, useProvider } from "../../../core/bridge";
-import { useT } from "../../../core/i18n";
+import { type MessageKey, useT } from "../../../core/i18n";
 import { setSetting, useSetting } from "../../../core/settings";
 import { MUSIC_PROVIDER } from "../hooks/useMusic";
 import type { GlassMaterialId } from "../materials/material.types";
@@ -37,35 +37,35 @@ interface SpotifyStatus {
 const errorText = (t: ReturnType<typeof useT>, code: string) =>
 	ERRORS.includes(code) ? t(`music.spotify.error.${code}` as Parameters<typeof t>[0]) : code;
 
-const MATERIALS: { id: GlassMaterialId; name: string; desc: string; preview: string }[] = [
+const MATERIALS: { id: GlassMaterialId; nameKey: MessageKey; descKey: MessageKey; preview: string }[] = [
 	{
 		id: "liquid",
-		name: "Liquid Glass",
-		desc: "VisionOS fluid optical refraction with specular sheen",
+		nameKey: "music.materials.liquid",
+		descKey: "music.materialDescs.liquid",
 		preview: "linear-gradient(135deg, rgba(255,255,255,0.4) 0%, rgba(255,255,255,0.06) 40%, transparent 100%)",
 	},
 	{
 		id: "frosted",
-		name: "Frosted Glass",
-		desc: "Milky translucent surface with soft light diffusion",
+		nameKey: "music.materials.frosted",
+		descKey: "music.materialDescs.frosted",
 		preview: "linear-gradient(180deg, rgba(255,255,255,0.3) 0%, rgba(255,255,255,0.12) 100%)",
 	},
 	{
 		id: "crystal",
-		name: "Crystal Glass",
-		desc: "Razor-sharp reflective borders with optical clarity",
+		nameKey: "music.materials.crystal",
+		descKey: "music.materialDescs.crystal",
 		preview: "linear-gradient(135deg, rgba(255,255,255,0.6) 0%, rgba(255,255,255,0.02) 40%, transparent 80%)",
 	},
 	{
 		id: "smoked",
-		name: "Smoked Glass",
-		desc: "Dark obsidian translucent surface with rich contrast",
+		nameKey: "music.materials.smoked",
+		descKey: "music.materialDescs.smoked",
 		preview: "linear-gradient(180deg, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0.85) 100%)",
 	},
 	{
 		id: "adaptive",
-		name: "Adaptive Glass",
-		desc: "Dynamically harmonized to current track artwork luminance",
+		nameKey: "music.materials.adaptive",
+		descKey: "music.materialDescs.adaptive",
 		preview: "linear-gradient(135deg, rgba(160,164,255,0.4) 0%, rgba(30,215,96,0.2) 100%)",
 	},
 ];
@@ -122,13 +122,12 @@ export function SpotifySettings() {
 		<>
 			{/* Section 1: Notch Pop Visual & Material Engine */}
 			<Block>
-				<Row
-					label="Optical Glass Material"
-					desc="VisionOS-inspired physical optical materials independently applied across all themes."
-				/>
+				<Row label={t("music.material.label")} desc={t("music.material.desc")} />
 				<div className="grid grid-cols-2 gap-2 mt-1 sm:grid-cols-3">
 					{MATERIALS.map((mat) => {
 						const isSelected = material === mat.id;
+						const label = t(mat.nameKey);
+						const desc = t(mat.descKey);
 						return (
 							<button
 								type="button"
@@ -150,13 +149,13 @@ export function SpotifySettings() {
 									<div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/30 to-transparent" />
 									<div className="absolute inset-0 flex items-center justify-center">
 										<span className="text-[10.5px] font-bold text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.7)]">
-											{mat.name.split(" ")[0]}
+											{label.split(" ")[0]}
 										</span>
 									</div>
 								</div>
 								<div>
-									<div className="text-[12.5px] font-semibold text-text">{mat.name}</div>
-									<div className="line-clamp-2 text-[10.5px] text-text-dim mt-0.5">{mat.desc}</div>
+									<div className="text-[12.5px] font-semibold text-text">{label}</div>
+									<div className="line-clamp-2 text-[10.5px] text-text-dim mt-0.5">{desc}</div>
 								</div>
 							</button>
 						);
@@ -164,17 +163,14 @@ export function SpotifySettings() {
 				</div>
 
 				<div className="mt-3">
-					<Row
-						label="Sonora Ambient Scene"
-						desc="Choose the atmospheric rendering personality for the Living Album Universe."
-					>
+					<Row label={t("music.ambientScene.label")} desc={t("music.ambientScene.desc")}>
 						<Segmented
 							options={[
-								{ value: "aurora", label: "Aurora" },
-								{ value: "nebula", label: "Nebula" },
-								{ value: "ocean", label: "Ocean" },
-								{ value: "pulse", label: "Pulse" },
-								{ value: "minimal", label: "Minimal" },
+								{ value: "aurora", label: t("music.scenes.aurora") },
+								{ value: "nebula", label: t("music.scenes.nebula") },
+								{ value: "ocean", label: t("music.scenes.ocean") },
+								{ value: "pulse", label: t("music.scenes.pulse") },
+								{ value: "minimal", label: t("music.scenes.minimal") },
 							]}
 							value={ambientScene}
 							onChange={(v) => setSetting(musicSettings.ambientScene, v as AmbientSceneId)}
@@ -210,17 +206,17 @@ export function SpotifySettings() {
 					/>
 				</Row>
 
-				<Row label="Music Player Theme" desc="Visual color personality and atmospheric ambient lighting.">
+				<Row label={t("music.theme.label")} desc={t("music.theme.desc")}>
 					<Select value={theme} onChange={(e) => setSetting(musicSettings.theme, e.target.value as MusicThemeId)}>
-						<option value="auto">Auto (Match Island Theme)</option>
-						<option value="glass-dark">Glass Dark</option>
-						<option value="glass-light">Glass Light</option>
-						<option value="dark">Dark (Matte Graphite)</option>
-						<option value="light">Light (Solid White)</option>
-						<option value="cyberpunk">Cyberpunk</option>
-						<option value="midnight">Midnight</option>
-						<option value="sunset">Sunset</option>
-						<option value="aurora">Aurora</option>
+						<option value="auto">{t("music.themes.auto")}</option>
+						<option value="glass-dark">{t("music.themes.glassDark")}</option>
+						<option value="glass-light">{t("music.themes.glassLight")}</option>
+						<option value="dark">{t("music.themes.dark")}</option>
+						<option value="light">{t("music.themes.light")}</option>
+						<option value="cyberpunk">{t("music.themes.cyberpunk")}</option>
+						<option value="midnight">{t("music.themes.midnight")}</option>
+						<option value="sunset">{t("music.themes.sunset")}</option>
+						<option value="aurora">{t("music.themes.aurora")}</option>
 					</Select>
 				</Row>
 			</Block>

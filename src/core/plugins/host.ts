@@ -33,6 +33,7 @@ interface Frame {
 	/** Providers this frame subscribed to, with what it was last sent. */
 	providers: Map<string, unknown>;
 	ready: boolean;
+	dying?: boolean;
 }
 
 const frames = new Map<Window, Frame>();
@@ -78,7 +79,7 @@ function resetPlugin(pluginId: string) {
 	states.delete(pluginId);
 	sentSettings.delete(pluginId);
 	clearAlarms(pluginId);
-	sleep(pluginId);
+	sleep(pluginId, true);
 	const prefix = pluginModuleId(pluginId, "");
 	if (Object.keys(views).some((id) => id.startsWith(prefix))) {
 		views = Object.fromEntries(Object.entries(views).filter(([id]) => !id.startsWith(prefix)));
@@ -98,7 +99,7 @@ function framesOf(pluginId: string) {
 }
 
 const backgroundOf = (pluginId: string) =>
-	[...frames.values()].find((f) => f.plugin.id === pluginId && f.context === "background");
+	[...frames.values()].find((f) => f.plugin.id === pluginId && f.context === "background" && !f.dying);
 
 // ---------------------------------------------------------------------------
 // Background lifecycle
@@ -120,19 +121,21 @@ interface Awake {
 	last: number;
 	/** Calls the background made that haven't been answered yet. */
 	inflight: number;
+	gen: number;
 }
+let nextWakeGen = 1;
 const awake = new Map<string, Awake>();
-let awakeIds: ReadonlySet<string> = new Set();
+let awakeIds: ReadonlyMap<string, number> = new Map();
 const awakeListeners = new Set<() => void>();
 const subscribeAwake = (l: () => void) => {
 	awakeListeners.add(l);
 	return () => void awakeListeners.delete(l);
 };
-/** On-demand backgrounds that should be mounted right now. */
+/** On-demand backgrounds that should be mounted right now, keyed by wake generation. */
 export const useAwakeBackgrounds = () => useSyncExternalStore(subscribeAwake, () => awakeIds);
 
 function publishAwake() {
-	awakeIds = new Set(awake.keys());
+	awakeIds = new Map([...awake.entries()].map(([id, state]) => [id, state.gen]));
 	for (const l of awakeListeners) l();
 }
 
@@ -168,13 +171,18 @@ function wake(pluginId: string) {
 		state.last = now;
 		return;
 	}
-	awake.set(pluginId, { since: now, last: now, inflight: 0 });
+	awake.set(pluginId, { since: now, last: now, inflight: 0, gen: nextWakeGen++ });
 	publishAwake();
 	watchIdle();
 }
 
-function sleep(pluginId: string) {
-	pendingEvents.delete(pluginId);
+function sleep(pluginId: string, clearPending = false) {
+	if (clearPending) pendingEvents.delete(pluginId);
+	for (const frame of frames.values()) {
+		if (frame.plugin.id === pluginId && frame.context === "background") {
+			frame.dying = true;
+		}
+	}
 	if (!awake.delete(pluginId)) return;
 	publishAwake();
 }
@@ -330,6 +338,7 @@ function settingsFor(plugin: PluginInfo, values: Values = getSettings()) {
 }
 
 function init(frame: Frame) {
+	frame.providers.clear();
 	const locale = currentLocale();
 	const settings = settingsFor(frame.plugin);
 	sentSettings.set(frame.plugin.id, JSON.stringify(settings));
@@ -376,7 +385,7 @@ function start() {
 
 function onMessage(e: MessageEvent) {
 	const frame = frames.get(e.source as Window);
-	if (!frame) return;
+	if (!frame || frame.dying) return;
 	const msg = e.data;
 	if (!msg || typeof msg !== "object" || msg.island !== PROTOCOL) return;
 	if (msg.type === "hello") {
@@ -484,6 +493,15 @@ function ownModule(frame: Frame, module: unknown): string {
 	return pluginModuleId(frame.plugin.id, module);
 }
 
+async function requireProviderPermission(frame: Frame, id: string) {
+	need(frame, `provider:${id}`);
+	const allowed = await command<boolean>("plugin_can_read_provider", {
+		plugin: frame.plugin.id,
+		provider: id,
+	});
+	if (!allowed) throw new Error(`permission 'provider:${id}' wasn't granted`);
+}
+
 type Params = Record<string, unknown>;
 
 async function handle(frame: Frame, method: string, p: Params): Promise<unknown> {
@@ -503,7 +521,7 @@ async function handle(frame: Frame, method: string, p: Params): Promise<unknown>
 			const def = frame.plugin.manifest?.settings.find((s) => s.key === p.key);
 			if (!def) throw new Error(`unknown setting '${String(p.key)}'`);
 			setSetting(pluginSettingKey(plugin, def.key), checkSetting(def, p.value));
-			return;
+			return settingsFor(frame.plugin);
 		}
 		case "storage":
 			return command("plugin_storage", { plugin, op: p.op, key: p.key ?? null, value: p.value ?? null });
@@ -519,7 +537,7 @@ async function handle(frame: Frame, method: string, p: Params): Promise<unknown>
 		case "alarms.list":
 			return [...(alarms.get(plugin)?.values() ?? [])].map((a) => ({ name: a.name, due: a.due, every: a.every }));
 		case "island.expand":
-			controls?.expand(p.module ? ownModule(frame, p.module) : undefined);
+			controls?.expand(p.module !== undefined && p.module !== null ? ownModule(frame, p.module) : undefined);
 			return;
 		case "island.collapse":
 			controls?.collapse();
@@ -541,39 +559,69 @@ async function handle(frame: Frame, method: string, p: Params): Promise<unknown>
 		case "openUrl":
 			need(frame, "open-url");
 			return command("plugin_open_url", { plugin, url: String(p.url ?? "") });
-		case "providers.get":
-			need(frame, `provider:${String(p.id)}`);
-			return getProvider(String(p.id));
+		case "providers.get": {
+			const id = String(p.id);
+			await requireProviderPermission(frame, id);
+			return getProvider(id);
+		}
 		case "providers.subscribe": {
 			const id = String(p.id);
-			need(frame, `provider:${id}`);
+			await requireProviderPermission(frame, id);
 			const value = getProvider(id);
 			frame.providers.set(id, value);
 			event(frame, `provider:${id}`, value);
 			return;
 		}
+		case "providers.unsubscribe":
+			frame.providers.delete(String(p.id));
+			return;
 		default:
 			throw new Error(`unknown method '${method}'`);
 	}
 }
 
+function decimalPlaces(n: number): number {
+	const str = String(n);
+	const exp = str.indexOf("e-");
+	const frac = str.indexOf(".");
+	const mantissa = frac === -1 ? 0 : (exp === -1 ? str.length : exp) - frac - 1;
+	const exponent = exp === -1 ? 0 : Number(str.slice(exp + 2));
+	return Math.min(12, Math.max(0, mantissa + exponent));
+}
+
+export function snapNumberSetting(def: Pick<PluginSettingDef, "min" | "max" | "step">, value: number): number | null {
+	if (!Number.isFinite(value)) return null;
+	if ((def.min !== undefined && value < def.min) || (def.max !== undefined && value > def.max)) return null;
+	if (typeof def.step === "number" && Number.isFinite(def.step) && def.step > 0) {
+		const base = typeof def.min === "number" && Number.isFinite(def.min) ? def.min : 0;
+		const precision = Math.max(decimalPlaces(base), decimalPlaces(def.step));
+		let snapped = Number((base + Math.round((value - base) / def.step) * def.step).toFixed(precision));
+		if (def.max !== undefined && snapped > def.max) {
+			snapped = Number((snapped - def.step).toFixed(precision));
+		}
+		if (def.min !== undefined && snapped < def.min) {
+			snapped = Number((snapped + def.step).toFixed(precision));
+		}
+		if ((def.min !== undefined && snapped < def.min) || (def.max !== undefined && snapped > def.max)) return null;
+		return snapped;
+	}
+	return value;
+}
+
 function checkSetting(def: PluginSettingDef, value: unknown): unknown {
-	const fail = () => {
+	const fail = (): never => {
 		throw new Error(`'${def.key}' doesn't take ${JSON.stringify(value)}`);
 	};
 	switch (def.type) {
 		case "boolean":
 			if (typeof value !== "boolean") fail();
 			break;
-		case "number":
-			if (
-				typeof value !== "number" ||
-				!Number.isFinite(value) ||
-				(def.min !== undefined && value < def.min) ||
-				(def.max !== undefined && value > def.max)
-			)
-				fail();
-			break;
+		case "number": {
+			if (typeof value !== "number") return fail();
+			const snapped = snapNumberSetting(def, value);
+			if (snapped === null) return fail();
+			return snapped;
+		}
 		case "string":
 			if (typeof value !== "string" || value.length > 4000) fail();
 			break;
@@ -591,12 +639,18 @@ const clamp = (n: unknown, min: number, max: number, fallback: number) =>
 	typeof n === "number" && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 
 function sanitizeSegment(s: unknown): Segment | null {
-	if (typeof s === "string") return s.slice(0, 80);
+	if (typeof s === "string") {
+		const sliced = s.slice(0, 80);
+		return sliced.length ? sliced : null;
+	}
 	if (!s || typeof s !== "object") return null;
 	const o = s as Record<string, unknown>;
+	const text = short(o.text);
+	const icon = short(o.icon, 200);
+	if (!text && !icon) return null;
 	return {
-		text: short(o.text),
-		icon: short(o.icon, 200),
+		text: text || undefined,
+		icon: icon || undefined,
 		color: color(o.color),
 		bold: o.bold === true,
 		mono: o.mono === true,

@@ -136,6 +136,7 @@ impl Session {
 pub struct FindProvider {
     hub: OnceLock<Arc<Hub>>,
     session: Mutex<Session>,
+    capture_lock: Mutex<()>,
     overlay: OnceLock<Option<Overlay>>,
 }
 
@@ -188,18 +189,28 @@ impl FindProvider {
 
     /// Every monitor as it is now, without the island (the highlights are
     /// never in captures).
-    fn capture(&self) -> Vec<Shot> {
+    fn capture(&self, generation: u64) -> Option<Vec<Shot>> {
+        let _guard = self.capture_lock.lock().unwrap();
+        if self.session.lock().unwrap().generation != generation {
+            return None;
+        }
         self.exclude_island(true);
         std::thread::sleep(SETTLE);
-        let shots = screen::monitors()
-            .into_iter()
-            .filter_map(|rect| {
-                Some(Shot {
-                    rect,
-                    image: screen::area(rect)?,
-                })
-            })
-            .collect();
+        let shots = if self.session.lock().unwrap().generation == generation {
+            Some(
+                screen::monitors()
+                    .into_iter()
+                    .filter_map(|rect| {
+                        Some(Shot {
+                            rect,
+                            image: screen::area(rect)?,
+                        })
+                    })
+                    .collect(),
+            )
+        } else {
+            None
+        };
         self.exclude_island(false);
         shots
     }
@@ -215,7 +226,9 @@ impl FindProvider {
             self.refresh(&s);
             s.generation
         };
-        let shots = self.capture();
+        let Some(shots) = self.capture(generation) else {
+            return;
+        };
         let read = ocr::read(&shots);
 
         let mut s = self.session.lock().unwrap();

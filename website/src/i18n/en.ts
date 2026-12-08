@@ -4,16 +4,16 @@ const en = {
   htmlLang: "en",
   otherLang: { lang: "pt-br" as Lang, label: "Português" },
   meta: {
-    title: "Island for Windows",
+    title: "Notch Us",
     description:
       "An iPhone-style island for the top of your Windows desktop: music, Claude Code sessions, notifications and more.",
-    privacyTitle: "Privacy Policy · Island for Windows",
+    privacyTitle: "Privacy Policy · Notch Us",
   },
   island: {
     waiting: "Waiting for you",
     request: "Claude Code wants to run",
     command: "bun run build",
-    project: "windows-island",
+    project: "notch-us",
     allow: "Allow",
     always: "Always allow",
     deny: "Deny",

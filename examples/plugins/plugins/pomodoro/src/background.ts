@@ -63,10 +63,21 @@ island.onShortcut((id) => {
 	if (id === "reset") update(reset(timer));
 });
 
-// New durations apply to a timer that hasn't started.
+let lastDurations = {
+	work: duration("work"),
+	break: duration("break"),
+};
+
+// New durations apply only to a timer that hasn't started in the current phase.
 island.settings.subscribe(() => {
-	if (!timer.running && timer.remaining !== duration(timer.phase)) update({ ...timer, remaining: duration(timer.phase) });
-	else render();
+	const prev = lastDurations[timer.phase];
+	const nextDur = duration(timer.phase);
+	lastDurations = { work: duration("work"), break: duration("break") };
+	if (nextDur !== prev && !timer.running && !timer.doneAt && timer.remaining === prev) {
+		update({ ...timer, remaining: nextDur });
+	} else {
+		render();
+	}
 });
 island.onLocaleChange(render);
 

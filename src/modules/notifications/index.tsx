@@ -37,9 +37,12 @@ export const notificationsModule: IslandModule = {
 		const platform = latest ? identifyPlatform(latest.app, latest.aumid) : null;
 		const accent = platform ? platform.brandColor : NOTIFICATION_BLUE;
 		const showSoundDeck = readSetting(settings, notificationSettings.showSoundDeck);
+		const dnd = readSetting(settings, notificationSettings.doNotDisturb);
+		const privacy = readSetting(settings, notificationSettings.privacyMode);
+		const compactTitle = latest && (privacy ? latest.app || platform?.name || "Notification" : latest.title);
 
 		return {
-			active: recent,
+			active: recent && !dnd,
 			priority: 30,
 			hidden: items.length === 0,
 			accent,
@@ -57,7 +60,7 @@ export const notificationsModule: IslandModule = {
 									{platform.name}
 								</span>
 							)}
-							<Marquee text={latest.title} className="max-w-48 text-[13px] font-semibold" />
+							<Marquee text={compactTitle ?? latest.title} className="max-w-48 text-[13px] font-semibold" />
 						</div>
 					</>
 				),
@@ -70,7 +73,7 @@ export const notificationsModule: IslandModule = {
 				width: 340,
 			},
 			expanded: <NotificationsPanel state={state} />,
-			expandedSize: { width: 560, height: (showSoundDeck ? 156 : 100) + Math.min(Math.max(items.length, 1), 4) * ROW },
+			expandedSize: { width: 560, height: (showSoundDeck ? 168 : 104) + Math.min(Math.max(items.length, 1), 4) * ROW },
 		};
 	},
 };

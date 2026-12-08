@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { SectionLabel } from "../../../../components/ui/text";
 import { command } from "../../../../core/bridge";
 import { useT } from "../../../../core/i18n";
+import { useSetting } from "../../../../core/settings";
+import { agentSettings } from "../../settings";
 import { formatTokens } from "../format";
 import type { AgentDefinition, AgentSnapshot } from "../types";
 import { LimitBar } from "./LimitBar";
@@ -12,6 +14,7 @@ const LIMITS_REFRESH_MS = 2 * 60_000;
 /** One agent's summary: plan limits on the left, today's tokens on the right. */
 export function AgentCard({ agent, snapshot, now }: { agent: AgentDefinition; snapshot: AgentSnapshot; now: number }) {
 	const tr = useT();
+	const pulse = useSetting(agentSettings.pulseAnimation);
 	const t = snapshot.tokensToday;
 	const total = t ? formatTokens(t.input + t.output + t.cacheRead + t.cacheWrite) : "--";
 	const responses = snapshot.usage?.daily.at(-1)?.responses ?? t?.messages;
@@ -34,10 +37,12 @@ export function AgentCard({ agent, snapshot, now }: { agent: AgentDefinition; sn
 					<span className="text-[15px] font-[650] text-text">{agent.name}</span>
 					{isBusy && (
 						<span className="relative flex size-2">
-							<span
-								className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"
-								style={{ backgroundColor: agent.color }}
-							/>
+							{pulse && (
+								<span
+									className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"
+									style={{ backgroundColor: agent.color }}
+								/>
+							)}
 							<span className="relative inline-flex size-2 rounded-full" style={{ backgroundColor: agent.color }} />
 						</span>
 					)}

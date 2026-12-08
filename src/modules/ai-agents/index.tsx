@@ -11,7 +11,8 @@ import { SparklesIcon } from "lucide-react";
  * To support another agent, add a folder exporting an `AgentDefinition` and
  * append it to `agents` below.
  */
-import { useSetting } from "../../core/settings";
+import { useEffect } from "react";
+import { useSettings } from "../../core/settings";
 import type { IslandModule, ModuleView } from "../../core/types";
 import { antigravityAgent } from "./antigravity";
 import { claudeAgent } from "./claude";
@@ -21,8 +22,9 @@ import { AgentsPanel } from "./common/components/AgentsPanel";
 import { AgentsSettings } from "./common/components/AgentsSettings";
 import { StatusGlyph } from "./common/components/StatusGlyph";
 import { useNow } from "./common/format";
+import { pickPrimary } from "./common/primary";
 import type { AgentDefinition, AgentSessionRef, AgentStatus } from "./common/types";
-import { agentSettings } from "./settings";
+import { agentSettings, migrateLegacyAgentSettings, readAgentSetting } from "./settings";
 
 const agents: AgentDefinition[] = [antigravityAgent, claudeAgent, codexAgent];
 
@@ -47,9 +49,15 @@ export const aiAgentsModule: IslandModule = {
 	SettingsSection: () => <AgentsSettings agents={agents} />,
 	settingsSectionCards: true,
 	useView(): ModuleView {
-		const peekOnWaiting = useSetting(agentSettings.peekOnWaiting);
-		const peekOnDone = useSetting(agentSettings.peekOnDone);
-		const peekOnLimitsReset = useSetting(agentSettings.peekOnLimitsReset);
+		const values = useSettings();
+		useEffect(() => {
+			migrateLegacyAgentSettings(values);
+		}, [values]);
+
+		const peekOnWaiting = readAgentSetting(values, agentSettings.peekOnWaiting);
+		const peekOnDone = readAgentSetting(values, agentSettings.peekOnDone);
+		const peekOnLimitsReset = readAgentSetting(values, agentSettings.peekOnLimitsReset);
+		const pulseAnimation = readAgentSetting(values, agentSettings.pulseAnimation);
 		const peekOn: Partial<Record<AgentStatus, boolean>> = {
 			waiting: peekOnWaiting,
 			done: peekOnDone,
@@ -59,10 +67,12 @@ export const aiAgentsModule: IslandModule = {
 		// Static list → stable hook order.
 		// biome-ignore lint/correctness/useHookAtTopLevel: the agent list is static, so the hook order is stable
 		const all = agents.map((a) => a.useAgent());
-		// Agents not on this computer stay out of sight (Antigravity is always shown).
-		const shown = agents.flatMap((agent, i) => (i === 0 || all[i].available ? [{ agent, snapshot: all[i] }] : []));
+		// Agents not on this computer stay out of sight.
+		const shown = agents.flatMap((agent, i) => (all[i].available ? [{ agent, snapshot: all[i] }] : []));
 		const visible = shown.map((s) => s.agent);
 		const snapshots = shown.map((s) => s.snapshot);
+		const panelAgents = visible.length ? visible : [claudeAgent];
+		const panelSnapshots = visible.length ? snapshots : [all[1]];
 
 		const sessions: AgentSessionRef[] = visible
 			.flatMap((agent, i) => snapshots[i].sessions.map((session) => ({ agent, session })))
@@ -79,6 +89,7 @@ export const aiAgentsModule: IslandModule = {
 			(s.status === "done" && now - (s.finishedAt ?? 0) < DONE_VISIBLE_MS);
 
 		const hot = sessions.find(isHot);
+		const primary = visible.length ? pickPrimary(visible, snapshots) : claudeAgent;
 		const busyCount = sessions.filter((s) => s.session.status === "working" || s.session.status === "waiting").length;
 		const recent = sessions
 			.filter((s) => s.session.status !== "idle" || now - s.session.lastEventAt < RECENT_MS)
@@ -93,9 +104,10 @@ export const aiAgentsModule: IslandModule = {
 			attention: asking,
 			icon: (
 				<StatusGlyph
-					agent={visible.some((a) => a.id === "antigravity") ? antigravityAgent : (hot?.agent ?? antigravityAgent)}
+					agent={hot?.agent ?? primary}
 					status={hot?.session.status ?? "idle"}
 					size={18}
+					pulse={pulseAnimation}
 				/>
 			),
 			compact: hot && {
@@ -103,7 +115,7 @@ export const aiAgentsModule: IslandModule = {
 				right: <AgentCompactRight hot={hot} />,
 				width: 340,
 			},
-			expanded: <AgentsPanel agents={visible} snapshots={snapshots} sessions={recent} />,
+			expanded: <AgentsPanel agents={panelAgents} snapshots={panelSnapshots} sessions={recent} />,
 			expandedSize: asking
 				? { width: 620, height: PERMISSION_PROMPT + Math.max(1, recent.length) * 30 }
 				: {
@@ -111,8 +123,8 @@ export const aiAgentsModule: IslandModule = {
 						height:
 							236 +
 							Math.max(1, recent.length) * 30 +
-							(snapshots.some((s) => s.usage?.daily.length) ? USAGE_CHART : 0) +
-							(visible.length > 1 ? AGENT_TABS : 0),
+							(panelSnapshots.some((s) => s.usage?.daily.length) ? USAGE_CHART : 0) +
+							(panelAgents.length > 1 ? AGENT_TABS : 0),
 					},
 			// Peek when an agent needs you, just finished or its limits reset (each is a setting).
 			activityKey:

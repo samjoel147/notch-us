@@ -34,6 +34,44 @@ const POLL: Duration = Duration::from_secs(1);
 /// After sleep/resume many can arrive at once; only surface the newest few.
 const MAX_BURST: usize = 3;
 const MAX_HISTORY: usize = 20;
+const MAX_LOGOS: usize = 64;
+
+fn build_reply_url(proto: &str, text: &str) -> Option<String> {
+    let trimmed = proto.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    let mut parsed = url::Url::parse(trimmed).ok()?;
+    let allowed = matches!(
+        parsed.scheme(),
+        "http" | "https" | "mailto" | "whatsapp" | "msteams" | "tg" | "slack" | "discord" | "ms-phone"
+    );
+    if !allowed {
+        return None;
+    }
+    if !text.is_empty() {
+        match parsed.scheme() {
+            "whatsapp" | "tg" => {
+                parsed.query_pairs_mut().append_pair("text", text);
+            }
+            "mailto" => {
+                parsed.query_pairs_mut().append_pair("body", text);
+            }
+            _ => {}
+        }
+    }
+    Some(parsed.into())
+}
+
+fn logo_cache_key(aumid: &str, app: &str) -> Option<String> {
+    if !aumid.is_empty() {
+        Some(format!("aumid:{aumid}"))
+    } else if !app.is_empty() {
+        Some(format!("app:{app}"))
+    } else {
+        None
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -143,25 +181,44 @@ impl Provider for NotificationsProvider {
             }
             "reply" => {
                 let id = payload.get("id").and_then(|v| v.as_u64()).map(|n| n as u32);
+                let text = payload
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .trim();
                 let aumid = payload.get("aumid").and_then(|v| v.as_str()).unwrap_or_default();
                 let protocol = payload.get("protocol").and_then(|v| v.as_str());
 
-                if let Some(proto) = protocol {
-                    if !proto.is_empty()
-                        && let Ok(parsed) = url::Url::parse(proto)
-                        && matches!(parsed.scheme(), "http" | "https" | "mailto")
-                    {
-                        crate::settings::open_url(parsed.as_str());
-                    }
-                } else if !aumid.is_empty() {
+                let smart_clipboard = ctx
+                    .hub
+                    .app()
+                    .try_state::<crate::settings::Settings>()
+                    .and_then(|s| s.get("module.notifications.smartClipboard"))
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let copied = if smart_clipboard && !text.is_empty() {
+                    crate::providers::clipboard::write_text(ctx.hub.app(), text).is_ok()
+                } else {
+                    false
+                };
+
+                let mut opened = false;
+                if let Some(proto) = protocol
+                    && let Some(launch_url) = build_reply_url(proto, text)
+                {
+                    crate::settings::open_url(&launch_url);
+                    opened = true;
+                }
+                if !opened && !aumid.is_empty() {
                     open_app(aumid);
+                    opened = true;
                 }
 
                 let auto_dismiss = ctx
                     .hub
                     .app()
                     .try_state::<crate::settings::Settings>()
-                    .and_then(|s| s.get("notifications.autoDismissOnReply"))
+                    .and_then(|s| s.get("module.notifications.autoDismiss"))
                     .and_then(|v| v.as_bool())
                     .unwrap_or(true);
                 if auto_dismiss && let Some(id) = id {
@@ -177,13 +234,32 @@ impl Provider for NotificationsProvider {
                         let _ = listener.RemoveNotification(id);
                     }
                 }
+                ctx.publish();
+                return Ok(serde_json::json!({ "opened": opened, "copied": copied }));
             }
             "markRead" => {
                 for item in &mut ctx.state.lock().unwrap().items {
                     item.read = true;
                 }
             }
-            "clear" => ctx.state.lock().unwrap().items.clear(),
+            "clear" => {
+                let ids: Vec<u32> = {
+                    let mut state = ctx.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let ids = state.items.iter().map(|i| i.id).collect();
+                    state.items.clear();
+                    ids
+                };
+                if let Some(a) = activities::handle() {
+                    for id in &ids {
+                        a.remove(&activity_id(*id));
+                    }
+                }
+                if let Ok(listener) = UserNotificationListener::Current() {
+                    for id in ids {
+                        let _ = listener.RemoveNotification(id);
+                    }
+                }
+            }
             // Register the sparse package, then relaunch to pick up the identity.
             "enable" => match package::register(ctx.hub.app()) {
                 Ok(()) => {
@@ -326,20 +402,35 @@ fn read_item(n: &UserNotification, logos: &mut HashMap<String, Option<String>>) 
                 .and_then(|d| d.DisplayName().ok())
                 .map(|s| s.to_string())
                 .unwrap_or_default();
-            let logo = logos
-                .entry(app.clone())
-                .or_insert_with(|| {
-                    display
-                        .and_then(|d| {
-                            d.GetLogo(Size {
-                                Width: 64.0,
-                                Height: 64.0,
+            let logo = if let Some(cache_key) = logo_cache_key(&aumid, &app) {
+                if !logos.contains_key(&cache_key) && logos.len() >= MAX_LOGOS {
+                    logos.clear();
+                }
+                logos
+                    .entry(cache_key)
+                    .or_insert_with(|| {
+                        display
+                            .and_then(|d| {
+                                d.GetLogo(Size {
+                                    Width: 64.0,
+                                    Height: 64.0,
+                                })
+                                .ok()
                             })
-                            .ok()
+                            .and_then(|r| read_image(&r))
+                    })
+                    .clone()
+            } else {
+                display
+                    .and_then(|d| {
+                        d.GetLogo(Size {
+                            Width: 64.0,
+                            Height: 64.0,
                         })
-                        .and_then(|r| read_image(&r))
-                })
-                .clone();
+                        .ok()
+                    })
+                    .and_then(|r| read_image(&r))
+            };
             (app, aumid, logo)
         }
         Err(_) => (String::new(), String::new(), None),
@@ -385,25 +476,17 @@ fn show(ctx: &Ctx, item: Item) {
     let settings = ctx.hub.app().try_state::<crate::settings::Settings>();
     let dnd = settings
         .as_ref()
-        .and_then(|s| s.get("notifications.doNotDisturb"))
+        .and_then(|s| s.get("module.notifications.doNotDisturb"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
     let privacy = settings
         .as_ref()
-        .and_then(|s| s.get("notifications.privacyMode"))
+        .and_then(|s| s.get("module.notifications.privacyMode"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let stored = if privacy {
-        Item {
-            body: None,
-            ..item.clone()
-        }
-    } else {
-        item.clone()
-    };
     {
         let mut state = ctx.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.items.insert(0, stored);
+        state.items.insert(0, item.clone());
         state.items.truncate(MAX_HISTORY);
     }
     ctx.publish();
@@ -416,8 +499,12 @@ fn show(ctx: &Ctx, item: Item) {
     };
     let mut alert = Activity::alert(activity_id(item.id), "notification", Duration::from_secs(6));
     alert.caption = (!item.app.is_empty()).then(|| item.app.clone());
-    alert.title = if privacy && !item.app.is_empty() {
-        item.app.clone()
+    alert.title = if privacy {
+        if item.app.is_empty() {
+            "Notification".into()
+        } else {
+            item.app.clone()
+        }
     } else {
         item.title
     };

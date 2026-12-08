@@ -1,6 +1,6 @@
 import { PinIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { motion } from "motion/react";
-import { type CSSProperties, type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { command } from "../../core/bridge";
 import { cn } from "../../core/cn";
 import { useT } from "../../core/i18n";
@@ -50,7 +50,7 @@ export function Launcher({ entries, onSelect }: { entries: ModuleEntry[]; onSele
 			},
 			{
 				id: "action:collapse",
-				label: "Collapse Island",
+				label: t("launcher.collapse"),
 				icon: <PinIcon size={14} />,
 				run: () => island.collapse(),
 			},
@@ -73,17 +73,22 @@ export function Launcher({ entries, onSelect }: { entries: ModuleEntry[]; onSele
 
 	const totalItems = filteredModules.length + filteredActions.length;
 
+	const focusSearch = useCallback(() => {
+		command("focus_island");
+		window.setTimeout(() => inputRef.current?.focus(), 30);
+	}, []);
+
 	// Focus search bar on `/` anywhere inside the launcher.
 	useEffect(() => {
 		const onKey = (e: globalThis.KeyboardEvent) => {
 			if (e.key === "/" && document.activeElement !== inputRef.current) {
 				e.preventDefault();
-				inputRef.current?.focus();
+				focusSearch();
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, []);
+	}, [focusSearch]);
 
 	const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
 		if (e.key === "ArrowDown" || e.key === "ArrowRight") {
@@ -115,6 +120,7 @@ export function Launcher({ entries, onSelect }: { entries: ModuleEntry[]; onSele
 			<div
 				className="flex h-8.5 items-center gap-2 rounded-xl border border-hairline bg-card/80 px-2.5 shadow-xs focus-within:border-accent/50 transition-colors"
 				data-no-drag
+				onMouseDown={focusSearch}
 			>
 				<SearchIcon size={13} className="shrink-0 text-text-dim" />
 				<input
@@ -128,7 +134,7 @@ export function Launcher({ entries, onSelect }: { entries: ModuleEntry[]; onSele
 					onKeyDown={onKeyDown}
 					onFocus={() => island.keepOpen(true, "launcher-search")}
 					onBlur={() => island.keepOpen(false, "launcher-search")}
-					placeholder="Jump to module or action… ( / or Ctrl+K )"
+					placeholder={t("launcher.searchPlaceholder")}
 					className="min-w-0 flex-1 bg-transparent text-[12px] text-text outline-none placeholder:text-text-faint"
 				/>
 				{query && (
@@ -211,7 +217,7 @@ export function Launcher({ entries, onSelect }: { entries: ModuleEntry[]; onSele
 
 				{totalItems === 0 && (
 					<div className="col-span-4 flex items-center justify-center py-4 text-[12px] text-text-faint">
-						No matching modules or actions
+						{t("launcher.empty")}
 					</div>
 				)}
 			</div>

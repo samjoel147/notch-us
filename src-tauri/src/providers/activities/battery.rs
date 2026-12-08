@@ -87,19 +87,23 @@ fn show_power(activities: &Activities, on_ac: bool, percent: u8) {
 }
 
 fn show_power_saver(activities: &Activities, active: bool) {
-    let mut alert = Activity::alert("system.power_saver", "battery", Duration::from_millis(3000));
-    alert.title = if active {
-        "Battery Saver On".to_string()
+    let app = activities.app();
+    let id = if active {
+        "system.power_saver.on"
     } else {
-        "Battery Saver Off".to_string()
+        "system.power_saver.off"
     };
-    alert.subtitle = Some(if active {
-        "Active".to_string()
-    } else {
-        "Turned off".to_string()
-    });
+    let mut alert = Activity::alert(id, "battery", Duration::from_millis(3000));
+    alert.title = i18n::t(
+        app,
+        if active {
+            "system.battery.powerSaverOn"
+        } else {
+            "system.battery.powerSaverOff"
+        },
+    );
     alert.icon = Some("leaf".to_string());
-    alert.color = Some(GREEN.to_string());
+    alert.color = active.then(|| GREEN.to_string());
     alert.priority = 65;
     activities.upsert(alert);
 }

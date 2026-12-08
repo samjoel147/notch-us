@@ -161,6 +161,22 @@ impl Provider for AskProvider {
                 send(&ctx, request.text, request.attachments);
             }
             "cancel" => cancel(&ctx),
+            "probe" => {
+                let has_claude = find_claude().is_some();
+                let ollama_model = if !has_claude { check_ollama() } else { None };
+                let available = has_claude || ollama_model.is_some();
+                let backend = if has_claude {
+                    Some("claude".to_string())
+                } else if ollama_model.is_some() {
+                    Some("ollama".to_string())
+                } else {
+                    None
+                };
+                ctx.update(|s| {
+                    s.available = available;
+                    s.backend = backend;
+                });
+            }
             "new" => {
                 ctx.generation
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -293,23 +309,36 @@ fn send(ctx: &Arc<Ctx>, text: String, attachments: Vec<Attachment>) {
         s.unread = false;
     });
 
+    let chat_gen = ctx
+        .generation
+        .load(std::sync::atomic::Ordering::SeqCst);
     let claude = find_claude();
     let ollama_model = if claude.is_none() { check_ollama() } else { None };
 
     if claude.is_none() && ollama_model.is_none() {
+        ctx.update(|s| {
+            s.available = false;
+            s.backend = None;
+        });
         fail(ctx, i18n::t(&app, "ask.notFound"));
         return;
     }
 
     if let Some(model) = ollama_model {
-        ctx.update(|s| {
+        let history = {
+            let mut s = ctx.state.lock().unwrap_or_else(|e| e.into_inner());
+            s.available = true;
             s.backend = Some("ollama".to_string());
-        });
+            // Exclude the empty trailing assistant placeholder.
+            let len = s.messages.len().saturating_sub(1);
+            s.messages[..len].to_vec()
+        };
+        ctx.publish();
         let ctx = ctx.clone();
-        let prompt = prompt.clone();
-        let attachments = attachments.clone();
         std::thread::spawn(move || {
-            if let Err(e) = send_ollama(&ctx, &model, &prompt, &attachments) {
+            if let Err(e) = send_ollama(&ctx, chat_gen, &model, &history)
+                && ctx.generation.load(std::sync::atomic::Ordering::SeqCst) == chat_gen
+            {
                 fail(&ctx, e);
             }
         });
@@ -321,6 +350,7 @@ fn send(ctx: &Arc<Ctx>, text: String, attachments: Vec<Attachment>) {
         return;
     };
     ctx.update(|s| {
+        s.available = true;
         s.backend = Some("claude".to_string());
     });
     let input = match build_input(&prompt, &attachments) {
@@ -369,18 +399,30 @@ fn send(ctx: &Arc<Ctx>, text: String, attachments: Vec<Attachment>) {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
-            fail(
-                ctx,
-                i18n::t(&app, "ask.startFailed").replace("{error}", &e.to_string()),
-            );
+            if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) == chat_gen {
+                fail(
+                    ctx,
+                    i18n::t(&app, "ask.startFailed").replace("{error}", &e.to_string()),
+                );
+            }
             return;
         }
     };
+    let mut child_slot = ctx.child.lock().unwrap_or_else(|e| e.into_inner());
+    if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+        let _ = child.kill();
+        let _ = child.wait();
+        return;
+    }
     let stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    *ctx.child.lock().unwrap() = Some(child);
+    *child_slot = Some(child);
+    drop(child_slot);
     ctx.update(|s| {
+        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+            return;
+        }
         s.running = true;
         s.status = Some(Status {
             kind: "thinking",
@@ -402,17 +444,23 @@ fn send(ctx: &Arc<Ctx>, text: String, attachments: Vec<Attachment>) {
                 *errors.lock().unwrap() = text;
             });
         }
-        let outcome = stdout.map(|out| stream(&ctx, out)).unwrap_or_default();
-        let status = ctx
-            .child
-            .lock()
-            .unwrap()
-            .take()
-            .and_then(|mut c| c.wait().ok());
+        let outcome = stdout
+            .map(|out| stream(&ctx, chat_gen, out))
+            .unwrap_or_default();
+        let status = if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) == chat_gen {
+            ctx.child
+                .lock()
+                .unwrap()
+                .take()
+                .and_then(|mut c| c.wait().ok())
+        } else {
+            None
+        };
         // Give stderr a moment to be collected.
         std::thread::sleep(Duration::from_millis(50));
         finish(
             &ctx,
+            chat_gen,
             outcome,
             status.is_some_and(|s| s.success()),
             &errors.lock().unwrap(),
@@ -428,11 +476,14 @@ struct Outcome {
 }
 
 /// Reads the stream-json events into the last (assistant) message.
-fn stream(ctx: &Ctx, stdout: impl Read) -> Outcome {
+fn stream(ctx: &Ctx, chat_gen: u64, stdout: impl Read) -> Outcome {
     let mut outcome = Outcome::default();
     let mut text_in_block = false;
     let mut last_publish = Instant::now();
     for line in BufReader::new(stdout).lines() {
+        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+            break;
+        }
         let Ok(line) = line else { break };
         if !line.starts_with('{') {
             continue;
@@ -440,10 +491,16 @@ fn stream(ctx: &Ctx, stdout: impl Read) -> Outcome {
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+            break;
+        }
         if let Some(id) = v["session_id"].as_str().filter(|s| !s.is_empty()) {
             *ctx.session_id.lock().unwrap() = Some(id.to_string());
         }
         let mut state = ctx.state.lock().unwrap();
+        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+            break;
+        }
         match v["type"].as_str() {
             Some("stream_event") => {
                 let ev = &v["event"];
@@ -508,10 +565,16 @@ fn stream(ctx: &Ctx, stdout: impl Read) -> Outcome {
     outcome
 }
 
-fn finish(ctx: &Ctx, outcome: Outcome, success: bool, errors: &str) {
+fn finish(ctx: &Ctx, chat_gen: u64, outcome: Outcome, success: bool, errors: &str) {
+    if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+        return;
+    }
     let app = ctx.hub.app().clone();
     let mut answer: Option<String> = None;
     ctx.update(|s| {
+        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+            return;
+        }
         s.running = false;
         s.status = None;
         let Some(reply) = s.messages.last_mut() else {
@@ -697,46 +760,112 @@ pub fn check_ollama() -> Option<String> {
     first["name"].as_str().map(|s| s.to_string())
 }
 
-fn send_ollama(
-    ctx: &Arc<Ctx>,
-    model: &str,
-    prompt: &str,
-    attachments: &[Attachment],
-) -> Result<(), String> {
-    let app = ctx.hub.app().clone();
-    let mut images = Vec::new();
-    for a in attachments.iter().filter(|a| a.is_image) {
-        let path = Path::new(&a.path);
-        if let Ok(bytes) = std::fs::read(path) {
-            images.push(base64::engine::general_purpose::STANDARD.encode(bytes));
+const MAX_OLLAMA_TEXT_BYTES: usize = 64 * 1024;
+
+fn read_text_attachment(path: &Path) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    file.take(MAX_OLLAMA_TEXT_BYTES as u64 + 1)
+        .read_to_end(&mut buf)
+        .ok()?;
+    let truncated = buf.len() > MAX_OLLAMA_TEXT_BYTES;
+    if truncated {
+        let end = match std::str::from_utf8(&buf[..MAX_OLLAMA_TEXT_BYTES]) {
+            Ok(_) => MAX_OLLAMA_TEXT_BYTES,
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            Err(_) => return None,
+        };
+        buf.truncate(end);
+    }
+    // Reject binary files containing NUL bytes.
+    if buf.contains(&0) {
+        return None;
+    }
+    let mut text = String::from_utf8(buf).ok()?;
+    if truncated {
+        text.push_str("\n…[truncated]");
+    }
+    Some(text)
+}
+
+fn build_ollama_messages(history: &[Message], system: &str) -> Vec<Value> {
+    let mut messages = vec![json!({
+        "role": "system",
+        "content": system,
+    })];
+    for m in history {
+        if m.error {
+            continue;
+        }
+        if m.from_user {
+            let mut images = Vec::new();
+            let mut content = m.text.clone();
+            for a in &m.attachments {
+                let path = Path::new(&a.path);
+                if a.is_image {
+                    if let Ok(bytes) = std::fs::read(path) {
+                        images.push(base64::engine::general_purpose::STANDARD.encode(bytes));
+                    }
+                } else if let Some(text) = read_text_attachment(path) {
+                    content.push_str(&format!("\n\n<file name=\"{}\">\n{text}\n</file>", a.name));
+                } else {
+                    content.push_str(&format!("\n\n[Attached file: {}]", a.path));
+                }
+            }
+            let mut entry = json!({
+                "role": "user",
+                "content": content,
+            });
+            if !images.is_empty() {
+                entry["images"] = json!(images);
+            }
+            messages.push(entry);
+        } else if !m.text.trim().is_empty() {
+            messages.push(json!({
+                "role": "assistant",
+                "content": m.text,
+            }));
         }
     }
+    messages
+}
 
+fn send_ollama(
+    ctx: &Arc<Ctx>,
+    chat_gen: u64,
+    model: &str,
+    history: &[Message],
+) -> Result<(), String> {
+    let app = ctx.hub.app().clone();
     let language = i18n::t(&app, "language.name");
     let system = SYSTEM_PROMPT.replace("{language}", &language);
+    let messages = build_ollama_messages(history, &system);
 
     let payload = json!({
         "model": model,
-        "prompt": prompt,
-        "system": system,
+        "messages": messages,
         "stream": true,
-        "images": images,
     });
 
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(60)))
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_recv_body(Some(Duration::from_secs(30)))
         .build()
         .into();
 
     let mut response = agent
-        .post("http://127.0.0.1:11434/api/generate")
+        .post("http://127.0.0.1:11434/api/chat")
         .header("Content-Type", "application/json")
         .send(payload.to_string().as_bytes())
         .map_err(|e| format!("Ollama request failed: {e}"))?;
 
     ctx.update(|s| {
+        if ctx.generation.load(std::sync::atomic::Ordering::SeqCst) != chat_gen {
+            return;
+        }
         s.running = true;
         s.status = Some(Status {
             kind: "thinking",
@@ -744,7 +873,6 @@ fn send_ollama(
         });
     });
 
-    let chat_gen = ctx.generation.load(std::sync::atomic::Ordering::SeqCst);
     let reader = BufReader::new(response.body_mut().as_reader());
     let mut last_published = Instant::now();
     let mut full_text = String::new();
@@ -761,7 +889,10 @@ fn send_ollama(
             continue;
         }
         if let Ok(val) = serde_json::from_str::<Value>(line) {
-            if let Some(chunk) = val["response"].as_str() {
+            if let Some(chunk) = val["message"]["content"]
+                .as_str()
+                .or_else(|| val["response"].as_str())
+            {
                 full_text.push_str(chunk);
                 if last_published.elapsed() >= PUBLISH_EVERY {
                     let text = full_text.clone();
@@ -790,6 +921,23 @@ fn send_ollama(
         return Ok(());
     }
 
+    if ctx.ollama_cancel.load(std::sync::atomic::Ordering::SeqCst) {
+        ctx.update(|s| {
+            if let Some(reply) = s.messages.last_mut() {
+                if full_text.trim().is_empty() {
+                    reply.text = i18n::t(&app, "ask.interrupted");
+                    reply.error = true;
+                } else {
+                    reply.text = full_text.clone();
+                }
+            }
+            s.running = false;
+            s.status = None;
+            s.unread = false;
+        });
+        return Ok(());
+    }
+
     ctx.update(|s| {
         if let Some(reply) = s.messages.last_mut() {
             reply.text = full_text.clone();
@@ -812,7 +960,7 @@ fn send_ollama(
         }
         let mut alert = Activity::alert("ask.answer", "ask", Duration::from_secs(8));
         alert.caption = Some("Ollama".into());
-        alert.title = i18n::t(&app, "ask.answered");
+        alert.title = i18n::t(&app, "ask.ollamaAnswered");
         alert.subtitle = Some(preview);
         alert.icon = Some("code".into());
         alert.color = Some(crate::providers::activities::BLUE.into());
@@ -822,4 +970,78 @@ fn send_ollama(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ollama_messages_preserve_multi_turn_and_text_attachments() {
+        let dir = std::env::temp_dir().join(format!("ask-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let txt_path = dir.join("note.txt");
+        std::fs::write(&txt_path, "hello world").unwrap();
+
+        let history = vec![
+            Message {
+                from_user: true,
+                text: "First question".into(),
+                error: false,
+                attachments: vec![],
+            },
+            Message {
+                from_user: false,
+                text: "First answer".into(),
+                error: false,
+                attachments: vec![],
+            },
+            Message {
+                from_user: true,
+                text: "Follow up".into(),
+                error: false,
+                attachments: vec![Attachment {
+                    path: txt_path.to_string_lossy().into_owned(),
+                    name: "note.txt".into(),
+                    is_image: false,
+                    label: None,
+                    thumb: None,
+                }],
+            },
+        ];
+        let msgs = build_ollama_messages(&history, "Be concise.");
+        assert_eq!(msgs.len(), 4);
+        assert_eq!(msgs[0]["role"], "system");
+        assert_eq!(msgs[1]["role"], "user");
+        assert_eq!(msgs[2]["role"], "assistant");
+        assert_eq!(msgs[2]["content"], "First answer");
+        assert_eq!(msgs[3]["role"], "user");
+        let content = msgs[3]["content"].as_str().unwrap();
+        assert!(content.contains("Follow up"));
+        assert!(content.contains("hello world"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_attachment_truncates_on_utf8_boundary() {
+        let dir = std::env::temp_dir().join(format!("ask-utf8-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("boundary.txt");
+
+        let mut bytes = vec![b'a'; MAX_OLLAMA_TEXT_BYTES - 1];
+        bytes.extend_from_slice("é".as_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+
+        let text = read_text_attachment(&path).expect("should truncate cleanly at UTF-8 boundary");
+        let expected = format!("{}\n…[truncated]", "a".repeat(MAX_OLLAMA_TEXT_BYTES - 1));
+        assert_eq!(text, expected);
+
+        let bad_path = dir.join("invalid.bin");
+        let mut bad_bytes = vec![0xFF; 8];
+        bad_bytes.extend_from_slice(&vec![b'a'; MAX_OLLAMA_TEXT_BYTES]);
+        std::fs::write(&bad_path, &bad_bytes).unwrap();
+        assert_eq!(read_text_attachment(&bad_path), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

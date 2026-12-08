@@ -5,7 +5,7 @@
 	"sdk": "1.0",
 	"name": "meta.name",
 	"description": "meta.description",
-	"author": "Island for Windows",
+	"author": "Notch Us",
 	"icon": "icon.svg",
 	"background": "background.js",
 	"modules": [

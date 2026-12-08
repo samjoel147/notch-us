@@ -3,7 +3,7 @@
 //! Built-in Ask and Find actions retain their defaults. Other module shortcuts
 //! are opt-in settings stored under `shortcut.module.<module-id>`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -42,8 +42,8 @@ const BUILTIN_ACTIONS: [Action; 3] = [
     },
     Action {
         id: "mute",
-        default: "Ctrl+M",
-        fallback: Some("Ctrl+Alt+M"),
+        default: "Ctrl+Alt+M",
+        fallback: None,
     },
 ];
 
@@ -94,7 +94,7 @@ pub fn event_for(shortcut: &Shortcut) -> Option<ShortcutTarget> {
 #[derive(Default)]
 pub struct ShortcutsProvider {
     tx: Mutex<Option<Sender<()>>>,
-    paused: AtomicBool,
+    pause_count: AtomicUsize,
 }
 
 impl ShortcutsProvider {
@@ -126,15 +126,23 @@ impl Provider for ShortcutsProvider {
         let this = self.clone();
         std::thread::spawn(move || {
             while rx.recv().is_ok() {
-                sync(&hub, this.paused.load(Ordering::SeqCst));
+                sync(&hub, this.pause_count.load(Ordering::SeqCst) > 0);
             }
         });
     }
 
     fn action(&self, action: &str, _payload: Value) -> Result<Value, String> {
         match action {
-            "pause" => self.paused.store(true, Ordering::SeqCst),
-            "resume" => self.paused.store(false, Ordering::SeqCst),
+            "pause" => {
+                self.pause_count.fetch_add(1, Ordering::SeqCst);
+            }
+            "resume" => {
+                let _ = self
+                    .pause_count
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                        Some(n.saturating_sub(1))
+                    });
+            }
             _ => return Err(format!("shortcuts: unknown action '{action}'")),
         }
         self.wake();
@@ -156,9 +164,60 @@ struct DesiredShortcut {
     chosen: Option<String>,
 }
 
+fn is_module_enabled_in(get: impl Fn(&str) -> Option<Value>, id: &str) -> bool {
+    get(&format!("module.{id}.enabled")).and_then(|v| v.as_bool()) != Some(false)
+}
+
+fn is_module_enabled(settings: &Settings, id: &str) -> bool {
+    is_module_enabled_in(|key| settings.get(key), id)
+}
+
+fn is_shortcut_module_enabled_in(
+    get: impl Fn(&str) -> Option<Value>,
+    is_plugin_disabled: impl FnOnce(&str) -> bool,
+    module_id: &str,
+) -> bool {
+    if !is_module_enabled_in(get, module_id) {
+        return false;
+    }
+    if let Some(rest) = module_id.strip_prefix("plugin:") {
+        let plugin_id = rest.split(':').next().unwrap_or("");
+        return !plugin_id.is_empty() && !is_plugin_disabled(plugin_id);
+    }
+    true
+}
+
+fn is_shortcut_module_enabled(
+    app: &tauri::AppHandle,
+    settings: &Settings,
+    module_id: &str,
+) -> bool {
+    is_shortcut_module_enabled_in(
+        |key| settings.get(key),
+        |plugin_id| crate::plugins::is_disabled(app, plugin_id),
+        module_id,
+    )
+}
+
+fn builtin_enabled(settings: &Settings, id: &str) -> bool {
+    match id {
+        "ask" => is_module_enabled(settings, "ask"),
+        "find" => is_module_enabled(settings, "find"),
+        "mute" => {
+            is_module_enabled(settings, "activities")
+                && settings
+                    .get("activities.alert.privacy")
+                    .and_then(|v| v.as_bool())
+                    != Some(false)
+        }
+        _ => true,
+    }
+}
+
 fn desired_shortcuts(app: &tauri::AppHandle, settings: &Settings) -> Vec<DesiredShortcut> {
     let mut actions = BUILTIN_ACTIONS
         .iter()
+        .filter(|action| builtin_enabled(settings, action.id))
         .map(|action| DesiredShortcut {
             id: action.id.to_string(),
             default: Some(action.default.to_string()),
@@ -173,6 +232,9 @@ fn desired_shortcuts(app: &tauri::AppHandle, settings: &Settings) -> Vec<Desired
         let Some(module_id) = key.strip_prefix(MODULE_PREFIX).filter(|id| !id.is_empty()) else {
             continue;
         };
+        if !is_shortcut_module_enabled(app, settings, module_id) {
+            continue;
+        }
         actions.push(DesiredShortcut {
             id: format!("module:{module_id}"),
             default: None,
@@ -276,5 +338,53 @@ fn sync(hub: &Hub, paused: bool) {
     *REGISTERED.lock().unwrap() = registered;
     if !paused {
         hub.publish(ID, Value::Object(state));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mute_default_does_not_hijack_ctrl_m() {
+        let mute = BUILTIN_ACTIONS.iter().find(|a| a.id == "mute").unwrap();
+        assert_eq!(mute.default, "Ctrl+Alt+M");
+        assert_eq!(mute.fallback, None);
+    }
+
+    #[test]
+    fn plugin_module_shortcuts_respect_plugin_disabled_and_module_enabled() {
+        let disabled_plugin = |plugin_id: &str| plugin_id == "pomodoro";
+
+        // Built-in module defaults to enabled unless explicitly false.
+        assert!(is_shortcut_module_enabled_in(|_| None, disabled_plugin, "clipboard"));
+        assert!(!is_shortcut_module_enabled_in(
+            |key| (key == "module.clipboard.enabled").then_some(Value::Bool(false)),
+            disabled_plugin,
+            "clipboard",
+        ));
+
+        // Plugin module checks extracted plugin ID (`pomodoro` from `plugin:pomodoro:timer`).
+        assert!(!is_shortcut_module_enabled_in(
+            |_| None,
+            disabled_plugin,
+            "plugin:pomodoro:timer",
+        ));
+        assert!(is_shortcut_module_enabled_in(
+            |_| None,
+            disabled_plugin,
+            "plugin:counter:panel",
+        ));
+
+        // Enabled plugin still respects `module.<module_id>.enabled = false`.
+        assert!(!is_shortcut_module_enabled_in(
+            |key| (key == "module.plugin:counter:panel.enabled").then_some(Value::Bool(false)),
+            disabled_plugin,
+            "plugin:counter:panel",
+        ));
+
+        // Empty plugin ID in malformed `plugin:` module ID is rejected.
+        assert!(!is_shortcut_module_enabled_in(|_| None, |_| false, "plugin::timer"));
+        assert!(!is_shortcut_module_enabled_in(|_| None, |_| false, "plugin:"));
     }
 }

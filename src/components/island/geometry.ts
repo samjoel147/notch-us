@@ -49,11 +49,18 @@ const WINDOWS: Variant = {
 const WINDOWS_BARE_IDLE: Geo = { width: 110, height: 30, radius: 15, ear: 0 };
 
 /**
- * Tallest the island may grow (px). The window is `STRIP_HEIGHT` (640, see
- * `window.rs`) tall; the rest is room for the top gap, the shadow and the
- * spring's overshoot, so the bottom corners never get cut off.
+ * Tallest the island may grow (px) at 100% scale. The window is `STRIP_HEIGHT`
+ * (740, see `window.rs`) tall; the rest is room for the top gap, the shadow,
+ * scale up to 1.15×, and the spring's overshoot, so the bottom corners never clip.
  */
 export const MAX_HEIGHT = 560;
+/** Must stay in sync with `STRIP_HEIGHT` in `src-tauri/src/window.rs`. */
+export const STRIP_HEIGHT = 740;
+
+export function maxHeight(scale = 1, top = 0): number {
+	const s = Number.isFinite(scale) && scale > 0 ? scale : 1;
+	return Math.min(MAX_HEIGHT, Math.max(120, Math.floor((STRIP_HEIGHT - 80) / s - top)));
+}
 
 export const BUBBLE = 38;
 export const BUBBLE_GAP = 10;
@@ -83,7 +90,11 @@ export function geometry(
 		case "expanded": {
 			const size = bigSize ?? v.expanded;
 			const extra = mode === "expanded" ? v.tabBar : 0;
-			return { ...v.expanded, width: size.width, height: Math.min(size.height + extra, MAX_HEIGHT) };
+			return {
+				...v.expanded,
+				width: size.width,
+				height: Math.min(size.height + extra, maxHeight(look.scale, v.top)),
+			};
 		}
 	}
 }

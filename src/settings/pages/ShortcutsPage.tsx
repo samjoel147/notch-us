@@ -1,3 +1,4 @@
+import { MicOffIcon } from "lucide-react";
 import { PluginIcon } from "../../components/plugins/Segments";
 import { Card } from "../../components/ui/card";
 import { useT } from "../../core/i18n";
@@ -17,16 +18,29 @@ export function ShortcutsPage({ values }: { values: Record<string, unknown> }) {
 			<Title>{t("shortcuts.title")}</Title>
 			<Lead>{t("shortcuts.desc")}</Lead>
 			<Card>
-				{modules.map((module) => (
-					<ShortcutRow
-						key={module.id}
-						id={moduleShortcutId(module)}
-						values={values}
-						label={t(module.title)}
-						icon={module.settingsIcon}
-						hint={false}
-					/>
-				))}
+				{modules.map((module) => {
+					const rawId = moduleShortcutId(module);
+					// Separate global mic mute from Live Activities even before M3 updates activities/index.tsx.
+					const id = rawId === "mute" ? `module:${module.id}` : rawId;
+					return (
+						<ShortcutRow
+							key={module.id}
+							id={id}
+							values={values}
+							label={t(module.title)}
+							icon={module.settingsIcon}
+							hint={false}
+						/>
+					);
+				})}
+				<ShortcutRow
+					key="mute"
+					id="mute"
+					values={values}
+					label={t("shortcuts.mute")}
+					icon={<MicOffIcon size={14} />}
+					hint={false}
+				/>
 				{plugins.flatMap((plugin) =>
 					(plugin.manifest?.shortcuts ?? []).map((s) => (
 						<ShortcutRow

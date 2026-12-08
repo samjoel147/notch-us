@@ -89,6 +89,13 @@ fn enabled(ctx: &Ctx) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether `hold` would retain this `PermissionRequest` for the island UI.
+pub fn will_hold(ctx: &Ctx, v: &Value) -> bool {
+    let session_id = v["session_id"].as_str().unwrap_or_default();
+    let tool = v["tool_name"].as_str().unwrap_or_default();
+    !session_id.is_empty() && !NOT_APPROVABLE.contains(&tool) && enabled(ctx)
+}
+
 /// Keeps a `PermissionRequest` open for the island to answer. Gives the
 /// request back when it shouldn't be held (feature off, a question…).
 pub fn hold(ctx: &Ctx, v: &Value, request: Request) -> Option<Request> {

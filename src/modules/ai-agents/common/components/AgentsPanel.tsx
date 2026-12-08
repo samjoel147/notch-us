@@ -3,6 +3,7 @@ import { SectionLabel } from "../../../../components/ui/text";
 import { cn } from "../../../../core/cn";
 import { useT } from "../../../../core/i18n";
 import { useNow } from "../format";
+import { pickPrimary } from "../primary";
 import type { AgentDefinition, AgentSessionRef, AgentSnapshot } from "../types";
 import { AgentCard } from "./AgentCard";
 import { PermissionPrompt } from "./PermissionPrompt";
@@ -23,9 +24,12 @@ export function AgentsPanel({
 	const now = useNow(busy ? 1000 : 30_000);
 	const t = useT();
 	const asking = sessions.filter((s) => s.session.permission && s.agent.decide);
-	// Picked tab, else default to the first agent (Antigravity).
+	// Picked tab, else default to the most recently used available agent.
 	const [picked, setPicked] = useState<string | null>(null);
-	const index = Math.max(0, picked ? agents.findIndex((a) => a.id === picked) : 0);
+	const primary = agents.length ? pickPrimary(agents, snapshots) : undefined;
+	const pickedIdx = picked ? agents.findIndex((a) => a.id === picked) : -1;
+	const primaryIdx = primary ? agents.findIndex((a) => a.id === primary.id) : 0;
+	const index = Math.max(0, pickedIdx >= 0 ? pickedIdx : primaryIdx);
 	const agent = agents[index];
 	const usage = snapshots[index]?.usage;
 

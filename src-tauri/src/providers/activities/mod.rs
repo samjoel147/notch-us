@@ -10,7 +10,9 @@
 mod api;
 mod battery;
 mod bluetooth;
+mod brightness;
 mod keyboard;
+mod network;
 pub mod privacy;
 mod volume;
 
@@ -71,6 +73,10 @@ pub struct Activity {
     /// "api", "volume", "battery", "bluetooth", "notification", "ask"…
     pub source: String,
     pub updated_at: u64,
+    /// Caller supplied an explicit duration (e.g. HTTP API `duration`), which must
+    /// not be overwritten by `activities.alert.duration`.
+    #[serde(skip)]
+    pub fixed_duration: bool,
 }
 
 impl Activity {
@@ -129,33 +135,40 @@ impl Activities {
     pub fn upsert(&self, mut activity: Activity) {
         let now = now_ms();
         activity.updated_at = now;
-        if activity.expires_at.is_some()
-            && activity.priority < 80
-            && !matches!(activity.source.as_str(), "volume" | "brightness")
-            && let Some(secs) = self
-                .0
-                .hub
-                .app()
-                .try_state::<crate::settings::Settings>()
-                .and_then(|s| s.get("activities.alert.duration"))
-                .and_then(|v| v.as_f64())
+        let duration_secs = self
+            .0
+            .hub
+            .app()
+            .try_state::<crate::settings::Settings>()
+            .and_then(|s| s.get("activities.alert.duration"))
+            .and_then(|v| v.as_f64());
+        apply_alert_duration(&mut activity, now, duration_secs);
+        let is_new;
+        let has_expiry = activity.expires_at.is_some();
+        let source = activity.source.clone();
+        let id = activity.id.clone();
+        let priority = activity.priority;
         {
-            let ms = (secs.clamp(1.0, 10.0) * 1000.0).round() as u64;
-            activity.expires_at = Some(now + ms);
+            let mut items = self.0.items.lock().unwrap_or_else(|e| e.into_inner());
+            is_new = !items.contains_key(&activity.id);
+            if is_new
+                && items.len() >= 64
+                && let Some(oldest_id) = items
+                    .values()
+                    .min_by_key(|a| (a.priority, a.updated_at))
+                    .map(|a| a.id.clone())
+            {
+                items.remove(&oldest_id);
+            }
+            items.insert(activity.id.clone(), activity);
         }
-        let mut items = self.0.items.lock().unwrap_or_else(|e| e.into_inner());
-        if !items.contains_key(&activity.id)
-            && items.len() >= 64
-            && let Some(oldest_id) = items
-                .values()
-                .min_by_key(|a| (a.priority, a.updated_at))
-                .map(|a| a.id.clone())
-        {
-            items.remove(&oldest_id);
-        }
-        items.insert(activity.id.clone(), activity);
-        drop(items);
         self.publish();
+
+        if should_play_chime_for_new_alert(is_new, has_expiry, &source)
+            && alert_source_enabled(self.app(), &source, &id, priority)
+        {
+            crate::sound::play_alert_chime(self.app());
+        }
     }
 
     pub fn remove(&self, id: &str) -> bool {
@@ -228,6 +241,21 @@ impl Activities {
     }
 }
 
+fn apply_alert_duration(activity: &mut Activity, now: u64, duration_secs: Option<f64>) {
+    if activity.expires_at.is_some()
+        && !activity.fixed_duration
+        && !matches!(activity.source.as_str(), "volume" | "brightness")
+        && let Some(secs) = duration_secs.filter(|s| s.is_finite())
+    {
+        let ms = (secs.clamp(1.0, 10.0) * 1000.0).round() as u64;
+        activity.expires_at = Some(now + ms);
+    }
+}
+
+fn should_play_chime_for_new_alert(is_new: bool, has_expiry: bool, source: &str) -> bool {
+    is_new && has_expiry && !matches!(source, "volume" | "brightness")
+}
+
 fn sorted(items: &HashMap<String, Activity>) -> Vec<Activity> {
     let mut list: Vec<Activity> = items.values().cloned().collect();
     list.sort_by(|a, b| {
@@ -237,6 +265,62 @@ fn sorted(items: &HashMap<String, Activity>) -> Vec<Activity> {
             .then(a.id.cmp(&b.id))
     });
     list
+}
+
+fn setting_bool(settings: &crate::settings::Settings, key: &str, default: bool) -> bool {
+    settings
+        .get(key)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(default)
+}
+
+fn alert_source_enabled(app: &AppHandle, source: &str, id: &str, priority: i32) -> bool {
+    let Some(settings) = app.try_state::<crate::settings::Settings>() else {
+        return true;
+    };
+    if !setting_bool(&settings, "module.activities.enabled", true) {
+        return false;
+    }
+    match source {
+        "notification" => {
+            setting_bool(&settings, "module.notifications.enabled", true)
+                && !setting_bool(&settings, "module.notifications.doNotDisturb", false)
+        }
+        "ask" => setting_bool(&settings, "module.ask.enabled", true),
+        "monitor" | "resource" => {
+            setting_bool(&settings, "module.monitor.enabled", true)
+                && setting_bool(&settings, "activities.alert.resource", true)
+        }
+        "ai-agents" | "claude" | "codex" | "antigravity" => {
+            setting_bool(&settings, "module.ai-agents.enabled", true)
+                && setting_bool(&settings, "agents.completionAlert", true)
+        }
+        "keyboard" => {
+            if id.contains("caps") {
+                setting_bool(&settings, "activities.alert.capsLock", true)
+            } else if id.contains("num") {
+                setting_bool(&settings, "activities.alert.numLock", true)
+            } else {
+                true
+            }
+        }
+        "battery" => {
+            if id.contains("power_saver") {
+                setting_bool(&settings, "activities.alert.powerSaver", true)
+            } else if priority >= 80 || id.contains("battery.low") {
+                setting_bool(&settings, "activities.alert.lowBattery", true)
+            } else {
+                setting_bool(&settings, "activities.alert.charging", true)
+            }
+        }
+        "volume" => setting_bool(&settings, "activities.alert.volume", true),
+        "brightness" => setting_bool(&settings, "activities.alert.brightness", true),
+        "network" => setting_bool(&settings, "activities.alert.wifi", true),
+        "airplane" => setting_bool(&settings, "activities.alert.airplane", true),
+        "bluetooth" => setting_bool(&settings, "activities.alert.bluetooth", true),
+        "privacy" => setting_bool(&settings, "activities.alert.privacy", true),
+        _ => setting_bool(&settings, "activities.api", true),
+    }
 }
 
 #[derive(Default)]
@@ -271,11 +355,15 @@ impl Provider for ActivitiesProvider {
         let watcher = activities.clone();
         std::thread::spawn(move || volume::watch(watcher));
         let watcher = activities.clone();
+        std::thread::spawn(move || brightness::watch(watcher));
+        let watcher = activities.clone();
         std::thread::spawn(move || battery::watch(watcher));
         let watcher = activities.clone();
         std::thread::spawn(move || privacy::watch(watcher));
         let watcher = activities.clone();
         std::thread::spawn(move || keyboard::watch(watcher));
+        let watcher = activities.clone();
+        std::thread::spawn(move || network::watch(watcher));
         std::thread::spawn(move || bluetooth::watch(activities));
     }
 
@@ -302,5 +390,40 @@ impl Provider for ActivitiesProvider {
             _ => return Err(format!("{ID}: unknown action '{action}'")),
         }
         Ok(Value::Null)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alert_duration_applies_to_high_priority_internal_but_preserves_fixed_api_duration() {
+        let now = 1_000_000;
+        let mut high = Activity::alert("system.caps_lock.on", "keyboard", Duration::from_millis(1400));
+        high.priority = 85;
+        apply_alert_duration(&mut high, now, Some(5.5));
+        assert_eq!(high.expires_at, Some(now + 5500));
+
+        let mut custom = Activity::alert("api-job", "api", Duration::from_secs(120));
+        custom.expires_at = Some(now + 120_000);
+        custom.fixed_duration = true;
+        apply_alert_duration(&mut custom, now, Some(3.0));
+        assert_eq!(custom.expires_at, Some(now + 120_000));
+
+        let mut vol = Activity::alert("system.volume", "volume", Duration::from_millis(1600));
+        vol.expires_at = Some(now + 1600);
+        apply_alert_duration(&mut vol, now, Some(6.0));
+        assert_eq!(vol.expires_at, Some(now + 1600));
+    }
+
+    #[test]
+    fn chime_triggers_only_for_new_timed_non_osd_alerts() {
+        assert!(should_play_chime_for_new_alert(true, true, "notification"));
+        assert!(should_play_chime_for_new_alert(true, true, "battery"));
+        assert!(!should_play_chime_for_new_alert(false, true, "notification"));
+        assert!(!should_play_chime_for_new_alert(true, false, "api"));
+        assert!(!should_play_chime_for_new_alert(true, true, "volume"));
+        assert!(!should_play_chime_for_new_alert(true, true, "brightness"));
     }
 }

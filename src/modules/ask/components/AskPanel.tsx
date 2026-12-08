@@ -23,12 +23,12 @@ import { Formatted } from "./Formatted";
 const userBubble =
 	"flex max-w-85 flex-col gap-1.5 self-end rounded-[18px] bg-accent/20 border border-accent/40 px-3.5 py-2 text-[13px] text-text font-medium shadow-xs whitespace-pre-wrap";
 
-const PROMPT_SUGGESTIONS = [
-	"Explain this code snippet",
-	"Find and fix syntax errors",
-	"Summarize recent changes",
-	"Write a command to run tests",
-];
+const PROMPT_SUGGESTION_KEYS = [
+	"ask.prompts.explain",
+	"ask.prompts.fix",
+	"ask.prompts.summarize",
+	"ask.prompts.ideas",
+] as const;
 
 /** "Ask Claude": a conversation with Claude Code (headless) inside the island. */
 export function AskPanel({ state }: { state: AskState | undefined }) {
@@ -133,8 +133,9 @@ export function AskPanel({ state }: { state: AskState | undefined }) {
 
 	if (state && !state.available) {
 		return (
-			<div className="flex h-full flex-col gap-2">
-				<div className="m-auto max-w-105 text-center text-[12.5px]/[1.45] text-text-dim">{t("ask.notFound")}</div>
+			<div className="flex h-full flex-col items-center justify-center gap-2.5 px-4 text-center">
+				<div className="max-w-105 text-[12.5px]/[1.45] text-text-dim">{t("ask.notFound")}</div>
+				<TextButton onClick={() => providerAction(ASK_PROVIDER, "probe")}>{t("ask.retry")}</TextButton>
 			</div>
 		);
 	}
@@ -151,7 +152,7 @@ export function AskPanel({ state }: { state: AskState | undefined }) {
 				>
 					{state?.backend === "ollama" ? <BotIcon size={16} /> : <ClaudeIcon size={16} />}
 				</motion.span>
-				<span className="text-[14px] font-[650]">{state?.backend === "ollama" ? "Ollama" : "Claude"}</span>
+				<span className="text-[14px] font-[650]">{state?.backend === "ollama" ? t("ask.ollamaTitle") : "Claude"}</span>
 				{running && state?.status && <span className="text-[12px] text-text-dim">{statusText(t, state.status)}</span>}
 				<span className="flex-1" />
 				{messages.length > 0 && !running && (
@@ -248,19 +249,22 @@ export function AskPanel({ state }: { state: AskState | undefined }) {
 
 			{messages.length === 0 && !draft && (
 				<div className="flex flex-wrap gap-1.5 py-1">
-					{PROMPT_SUGGESTIONS.map((sug) => (
-						<button
-							key={sug}
-							type="button"
-							onClick={() => {
-								setDraft(sug);
-								takeKeyboard();
-							}}
-							className="rounded-xl border border-hairline bg-card/75 px-2.5 py-1 text-[11.5px] font-medium text-text-dim hover:border-accent/40 hover:text-text hover:bg-card transition-all cursor-pointer"
-						>
-							{sug}
-						</button>
-					))}
+					{PROMPT_SUGGESTION_KEYS.map((key) => {
+						const sug = t(key);
+						return (
+							<button
+								key={key}
+								type="button"
+								onClick={() => {
+									setDraft(sug);
+									takeKeyboard();
+								}}
+								className="rounded-xl border border-hairline bg-card/75 px-2.5 py-1 text-[11.5px] font-medium text-text-dim hover:border-accent/40 hover:text-text hover:bg-card transition-all cursor-pointer"
+							>
+								{sug}
+							</button>
+						);
+					})}
 				</div>
 			)}
 

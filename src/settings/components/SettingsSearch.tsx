@@ -38,18 +38,26 @@ export function SettingsSearch() {
 				title: t("settings.autostart.label"),
 				category: t("settings.general"),
 				path: "/",
+				keywords: ["startup", "windows"],
 			},
 			{
 				id: "general.monitor",
 				title: t("settings.monitor.label"),
 				category: t("settings.general"),
 				path: "/",
+				keywords: ["display", "screen"],
 			},
 
-			// Sound
+			// Sound & Haptics
 			{
 				id: "sound.master",
 				title: t("sound.enabled.label"),
+				category: t("sound.title"),
+				path: "/sound",
+			},
+			{
+				id: "sound.volume",
+				title: t("sound.volume.label"),
 				category: t("sound.title"),
 				path: "/sound",
 			},
@@ -76,6 +84,7 @@ export function SettingsSearch() {
 				title: t("sound.outputDevice.label"),
 				category: t("sound.title"),
 				path: "/sound",
+				keywords: ["audio", "speaker", "headphones"],
 			},
 
 			// Appearance
@@ -86,14 +95,15 @@ export function SettingsSearch() {
 				path: "/appearance",
 			},
 			{
-				id: "appearance.scale",
-				title: t("appearance.scale.label"),
+				id: "appearance.style",
+				title: t("appearance.style.label"),
 				category: t("appearance.title"),
 				path: "/appearance",
+				keywords: ["notch", "windows island"],
 			},
 			{
-				id: "appearance.glass",
-				title: t("appearance.glass.label"),
+				id: "appearance.tabsPosition",
+				title: t("appearance.tabsPosition.label"),
 				category: t("appearance.title"),
 				path: "/appearance",
 			},
@@ -102,10 +112,55 @@ export function SettingsSearch() {
 				title: t("appearance.border.label"),
 				category: t("appearance.title"),
 				path: "/appearance",
+				keywords: ["rim", "gradient"],
+			},
+			{
+				id: "appearance.thickness",
+				title: t("appearance.thickness.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
+			},
+			{
+				id: "appearance.animate",
+				title: t("appearance.animate.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
+			},
+			{
+				id: "appearance.glow",
+				title: t("appearance.glow.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
 			},
 			{
 				id: "appearance.idleClock",
 				title: t("appearance.idleClock.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
+			},
+			{
+				id: "appearance.glass",
+				title: t("appearance.glass.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
+				keywords: ["blur", "frosted"],
+			},
+			{
+				id: "appearance.scale",
+				title: t("appearance.scale.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
+				keywords: ["size", "zoom"],
+			},
+			{
+				id: "appearance.settingsTheme",
+				title: t("appearance.settingsTheme.label"),
+				category: t("appearance.title"),
+				path: "/appearance",
+			},
+			{
+				id: "appearance.hide",
+				title: t("appearance.hide.label"),
 				category: t("appearance.title"),
 				path: "/appearance",
 			},
@@ -130,16 +185,220 @@ export function SettingsSearch() {
 				path: "/behavior",
 			},
 			{
+				id: "behavior.leaveDelay",
+				title: t("behavior.leaveDelay.label"),
+				category: t("behavior.title"),
+				path: "/behavior",
+			},
+			{
 				id: "behavior.fullscreen",
 				title: t("settings.hideInFullscreen.label"),
 				category: t("behavior.title"),
 				path: "/behavior",
 			},
 			{
-				id: "behavior.leaveDelay",
-				title: t("behavior.leaveDelay.label"),
+				id: "behavior.avoidMaximized",
+				title: t("settings.avoidMaximized.label"),
 				category: t("behavior.title"),
 				path: "/behavior",
+			},
+			{
+				id: "behavior.returnToCenter",
+				title: t("settings.returnToCenter.label"),
+				category: t("behavior.title"),
+				path: "/behavior",
+			},
+			{
+				id: "behavior.returnDelay",
+				title: t("settings.returnDelay.label"),
+				category: t("behavior.title"),
+				path: "/behavior",
+			},
+
+			// Modules overview
+			{
+				id: "modules.overview",
+				title: t("modules.title"),
+				category: t("settings.section.island"),
+				path: "/modules",
+				keywords: ["order", "tabs", "layout"],
+			},
+
+			// Music
+			{
+				id: "music.overview",
+				title: t("music.title"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["spotify", "player", "lyrics", "smtc"],
+			},
+			{
+				id: "music.material",
+				title: t("music.material.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["liquid", "frosted", "crystal", "smoked", "adaptive", "glass"],
+			},
+			{
+				id: "music.ambientScene",
+				title: t("music.ambientScene.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["aurora", "nebula", "ocean", "pulse", "minimal", "background"],
+			},
+			{
+				id: "music.visualizerStyle",
+				title: t("music.visualizerStyle.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["bars", "wave", "pulse", "minimal"],
+			},
+			{
+				id: "music.glowIntensity",
+				title: t("music.glowIntensity.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["glow", "subtle", "vibrant", "immersive"],
+			},
+			{
+				id: "music.theme",
+				title: t("music.theme.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+			},
+			{
+				id: "music.ambientGlow",
+				title: t("music.ambientGlow.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+			},
+			{
+				id: "music.autoExpand",
+				title: t("music.autoExpand.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+			},
+			{
+				id: "music.visualizer",
+				title: t("music.visualizer.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+			},
+			{
+				id: "music.video",
+				title: t("music.video.label"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["pip", "youtube"],
+			},
+			{
+				id: "music.spotify",
+				title: t("music.spotify.title"),
+				category: t("music.title"),
+				path: "/modules/music",
+				keywords: ["account", "connect", "oauth"],
+			},
+
+			// AI Agents
+			{
+				id: "agents.overview",
+				title: t("agents.title"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+				keywords: ["claude", "codex", "antigravity"],
+			},
+			{
+				id: "agents.approve",
+				title: t("agents.approveInIsland.label"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+			},
+			{
+				id: "agents.peekOnWaiting",
+				title: t("agents.peekOnWaiting.label"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+			},
+			{
+				id: "agents.peekOnDone",
+				title: t("agents.peekOnDone.label"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+			},
+			{
+				id: "agents.peekOnLimitsReset",
+				title: t("agents.peekOnLimitsReset.label"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+			},
+			{
+				id: "agents.pulse",
+				title: t("agents.pulseAnimation.label"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+			},
+			{
+				id: "agents.completion",
+				title: t("agents.completionAlert.label"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+			},
+			{
+				id: "agents.claudeIntegration",
+				title: t("claude.integration.title"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+				keywords: ["hooks", "statusline", "claude"],
+			},
+			{
+				id: "agents.claudeSoundDone",
+				title: t("claude.sound.done"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+				keywords: ["claude", "sound", "audio"],
+			},
+			{
+				id: "agents.claudeSoundPermission",
+				title: t("claude.sound.permission"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+				keywords: ["claude", "sound", "audio"],
+			},
+			{
+				id: "agents.codexIntegration",
+				title: t("codex.integration.title"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+				keywords: ["codex", "openai"],
+			},
+			{
+				id: "agents.antigravityIntegration",
+				title: t("antigravity.integration.title"),
+				category: t("agents.title"),
+				path: "/modules/ai-agents",
+				keywords: ["antigravity", "gemini", "exe"],
+			},
+
+			// Ask Claude / Find
+			{
+				id: "ask.overview",
+				title: t("ask.title"),
+				category: t("ask.title"),
+				path: "/modules/ask",
+				keywords: ["claude", "ollama", "ai", "chat"],
+			},
+			{
+				id: "find.overview",
+				title: t("find.title"),
+				category: t("find.title"),
+				path: "/modules/find",
+				keywords: ["ocr", "search", "screen"],
+			},
+			{
+				id: "find.moveCursor",
+				title: t("find.moveCursor.label"),
+				category: t("find.title"),
+				path: "/modules/find",
 			},
 
 			// Activities & Pop Notifications
@@ -148,6 +407,19 @@ export function SettingsSearch() {
 				title: t("activities.popAlerts.title"),
 				category: t("activities.title"),
 				path: "/modules/activities",
+			},
+			{
+				id: "activities.duration",
+				title: t("activities.duration.label"),
+				category: t("activities.title"),
+				path: "/modules/activities",
+			},
+			{
+				id: "activities.api",
+				title: t("activities.api.label"),
+				category: t("activities.title"),
+				path: "/modules/activities",
+				keywords: ["http", "webhook"],
 			},
 			{
 				id: "activities.charging",
@@ -236,6 +508,20 @@ export function SettingsSearch() {
 
 			// Notifications & Sound Deck
 			{
+				id: "notifications.overview",
+				title: t("notifications.title"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+				keywords: ["whatsapp", "teams", "discord", "slack", "outlook", "mail"],
+			},
+			{
+				id: "notifications.access",
+				title: t("notifications.access.title"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+				keywords: ["windows", "permission", "listener"],
+			},
+			{
 				id: "notifications.soundDeck",
 				title: t("notifications.settings.showSoundDeck.label"),
 				category: t("notifications.title"),
@@ -249,28 +535,161 @@ export function SettingsSearch() {
 				path: "/modules/notifications",
 			},
 			{
+				id: "notifications.quickReply",
+				title: t("notifications.settings.quickReply.label"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+			},
+			{
+				id: "notifications.smartClipboard",
+				title: t("notifications.settings.smartClipboard.label"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+			},
+			{
+				id: "notifications.autoDismiss",
+				title: t("notifications.settings.autoDismiss.label"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+			},
+			{
+				id: "notifications.platformBadges",
+				title: t("notifications.settings.platformBadges.label"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+			},
+			{
+				id: "notifications.reactionPills",
+				title: t("notifications.settings.reactionPills.label"),
+				category: t("notifications.title"),
+				path: "/modules/notifications",
+				keywords: ["emoji", "reply", "chips"],
+			},
+			{
 				id: "notifications.privacy",
 				title: t("notifications.settings.privacyMode.label"),
 				category: t("notifications.title"),
 				path: "/modules/notifications",
 			},
 
-			// Hydration
+			// Shelf
 			{
-				id: "hydration.dailyGoal",
-				title: t("hydration.goal.label"),
-				category: t("hydration.title"),
-				path: "/modules/hydration",
-				keywords: ["water", "glasses"],
+				id: "shelf.overview",
+				title: t("shelf.title"),
+				category: t("shelf.title"),
+				path: "/modules/shelf",
+				keywords: ["files", "drop", "drag"],
 			},
 			{
-				id: "hydration.interval",
-				title: t("hydration.interval.label"),
-				category: t("hydration.title"),
-				path: "/modules/hydration",
+				id: "shelf.autoClear",
+				title: t("shelf.autoClear.label"),
+				category: t("shelf.title"),
+				path: "/modules/shelf",
+			},
+			{
+				id: "shelf.confirmClear",
+				title: t("shelf.confirmClear.label"),
+				category: t("shelf.title"),
+				path: "/modules/shelf",
+			},
+			{
+				id: "shelf.defaultGrid",
+				title: t("shelf.defaultGrid.label"),
+				category: t("shelf.title"),
+				path: "/modules/shelf",
+			},
+
+			// Clipboard
+			{
+				id: "clipboard.overview",
+				title: t("clipboard.title"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+				keywords: ["copy", "paste", "history"],
+			},
+			{
+				id: "clipboard.showOnCopy",
+				title: t("clipboard.showOnCopy.label"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+			},
+			{
+				id: "clipboard.peekOnScreenshot",
+				title: t("clipboard.peekOnScreenshot.label"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+				keywords: ["screenshot", "snip"],
+			},
+			{
+				id: "clipboard.history",
+				title: t("clipboard.historyLimit.label"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+				keywords: ["copy", "paste", "limit"],
+			},
+			{
+				id: "clipboard.swatches",
+				title: t("clipboard.captureColors.label"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+				keywords: ["hex", "rgb", "hsl", "color"],
+			},
+			{
+				id: "clipboard.clearOnQuit",
+				title: t("clipboard.clearOnQuit.label"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+			},
+			{
+				id: "clipboard.maskSecrets",
+				title: t("clipboard.maskSecrets.label"),
+				category: t("clipboard.title"),
+				path: "/modules/clipboard",
+			},
+
+			// GitHub
+			{
+				id: "github.overview",
+				title: t("github.title"),
+				category: t("github.title"),
+				path: "/modules/github",
+				keywords: ["issues", "repos", "token"],
+			},
+			{
+				id: "github.showBubble",
+				title: t("github.showBubble.label"),
+				category: t("github.title"),
+				path: "/modules/github",
+			},
+			{
+				id: "github.peekOnNew",
+				title: t("github.peekOnNew.label"),
+				category: t("github.title"),
+				path: "/modules/github",
+			},
+			{
+				id: "github.repos",
+				title: t("github.repos.title"),
+				category: t("github.title"),
+				path: "/modules/github",
+				keywords: ["repository", "follow"],
+			},
+			{
+				id: "github.account",
+				title: t("github.account.title"),
+				category: t("github.title"),
+				path: "/modules/github",
+				keywords: ["pat", "token", "gh"],
 			},
 
 			// Pomodoro
+			{
+				id: "pomodoro.overview",
+				title: t("pomodoro.title"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+				keywords: ["timer", "focus", "break"],
+			},
 			{
 				id: "pomodoro.work",
 				title: t("pomodoro.workDuration.label"),
@@ -279,37 +698,118 @@ export function SettingsSearch() {
 				keywords: ["timer", "break"],
 			},
 			{
+				id: "pomodoro.break",
+				title: t("pomodoro.breakDuration.label"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+			},
+			{
+				id: "pomodoro.longBreak",
+				title: t("pomodoro.longBreakDuration.label"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+			},
+			{
+				id: "pomodoro.rounds",
+				title: t("pomodoro.roundsBeforeLongBreak.label"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+			},
+			{
 				id: "pomodoro.autoStart",
 				title: t("pomodoro.autoStartBreak.label"),
 				category: t("pomodoro.title"),
 				path: "/modules/pomodoro",
 			},
+			{
+				id: "pomodoro.autoStartWork",
+				title: t("pomodoro.autoStartWork.label"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+			},
+			{
+				id: "pomodoro.showBubble",
+				title: t("pomodoro.showBubble.label"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+			},
+			{
+				id: "pomodoro.soundChime",
+				title: t("pomodoro.soundChime.label"),
+				category: t("pomodoro.title"),
+				path: "/modules/pomodoro",
+				keywords: ["chime", "audio"],
+			},
 
-			// Clipboard
+			// Hydration
 			{
-				id: "clipboard.history",
-				title: t("clipboard.historyLimit.label"),
-				category: t("clipboard.title"),
-				path: "/modules/clipboard",
-				keywords: ["copy", "paste"],
+				id: "hydration.overview",
+				title: t("hydration.title"),
+				category: t("hydration.title"),
+				path: "/modules/hydration",
+				keywords: ["water", "drink"],
 			},
 			{
-				id: "clipboard.swatches",
-				title: t("clipboard.captureColors.label"),
-				category: t("clipboard.title"),
-				path: "/modules/clipboard",
+				id: "hydration.dailyGoal",
+				title: t("hydration.goal.label"),
+				category: t("hydration.title"),
+				path: "/modules/hydration",
+				keywords: ["water", "glasses", "ml"],
 			},
 			{
-				id: "clipboard.images",
-				title: t("clipboard.picture"),
-				category: t("clipboard.title"),
-				path: "/modules/clipboard",
+				id: "hydration.interval",
+				title: t("hydration.interval.label"),
+				category: t("hydration.title"),
+				path: "/modules/hydration",
+			},
+			{
+				id: "hydration.snooze",
+				title: t("hydration.snooze.label"),
+				category: t("hydration.title"),
+				path: "/modules/hydration",
+			},
+			{
+				id: "hydration.autoStart",
+				title: t("hydration.autoStart.label"),
+				category: t("hydration.title"),
+				path: "/modules/hydration",
+			},
+			{
+				id: "hydration.showBubble",
+				title: t("hydration.showBubble.label"),
+				category: t("hydration.title"),
+				path: "/modules/hydration",
 			},
 
 			// System Monitor
 			{
+				id: "monitor.overview",
+				title: t("monitor.title"),
+				category: t("monitor.title"),
+				path: "/modules/monitor",
+				keywords: ["cpu", "ram", "memory", "performance"],
+			},
+			{
+				id: "monitor.alerts",
+				title: t("monitor.alerts.label"),
+				category: t("monitor.title"),
+				path: "/modules/monitor",
+			},
+			{
+				id: "monitor.showBubble",
+				title: t("monitor.showBubble.label"),
+				category: t("monitor.title"),
+				path: "/modules/monitor",
+			},
+			{
 				id: "monitor.spikes",
 				title: t("monitor.cpuThreshold.label"),
+				category: t("monitor.title"),
+				path: "/modules/monitor",
+			},
+			{
+				id: "monitor.ram",
+				title: t("monitor.ramThreshold.label"),
 				category: t("monitor.title"),
 				path: "/modules/monitor",
 			},
@@ -320,13 +820,111 @@ export function SettingsSearch() {
 				path: "/modules/monitor",
 			},
 
+			// Clock & Calendar
+			{
+				id: "clock.overview",
+				title: t("clock.title"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+				keywords: ["calendar", "google", "ics", "reminders"],
+			},
+			{
+				id: "clock.remind",
+				title: t("calendar.remind.label"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+			},
+			{
+				id: "clock.remindMinutes",
+				title: t("calendar.remindMinutes.label"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+			},
+			{
+				id: "clock.eventReminders",
+				title: t("calendar.eventReminders.label"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+			},
+			{
+				id: "clock.remindSound",
+				title: t("calendar.remindSound.label"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+			},
+			{
+				id: "clock.google",
+				title: t("calendar.google.title"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+			},
+			{
+				id: "clock.ics",
+				title: t("calendar.ics.title"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+				keywords: ["ical", "feed", "webcal"],
+			},
+			{
+				id: "clock.calendars",
+				title: t("calendar.calendars.title"),
+				category: t("clock.title"),
+				path: "/modules/clock",
+			},
+
 			// Shortcuts
 			{
 				id: "shortcuts.overview",
 				title: t("shortcuts.title"),
 				category: t("shortcuts.title"),
 				path: "/shortcuts",
-				keywords: ["hotkey", "keybind"],
+				keywords: ["hotkey", "keybind", "mute"],
+			},
+			{
+				id: "shortcuts.mute",
+				title: t("shortcuts.mute"),
+				category: t("shortcuts.title"),
+				path: "/shortcuts",
+				keywords: ["mic", "microphone", "ctrl+alt+m"],
+			},
+
+			// Plugins
+			{
+				id: "plugins.overview",
+				title: t("plugins.title"),
+				category: t("plugins.title"),
+				path: "/plugins",
+				keywords: ["extensions", "marketplace", "sources"],
+			},
+
+			// About & Updates
+			{
+				id: "about.overview",
+				title: t("settings.about.title"),
+				category: t("settings.about.title"),
+				path: "/about",
+				keywords: ["version", "license", "github"],
+			},
+			{
+				id: "about.source",
+				title: t("settings.about.source"),
+				category: t("settings.about.title"),
+				path: "/about",
+				keywords: ["github", "repository"],
+			},
+			{
+				id: "about.updates",
+				title: t("settings.about.updates.label"),
+				category: t("settings.about.title"),
+				path: "/about",
+				keywords: ["update", "check"],
+			},
+			{
+				id: "about.license",
+				title: t("settings.about.license"),
+				category: t("settings.about.title"),
+				path: "/about",
+				keywords: ["gpl", "open source"],
 			},
 		],
 		[t],
@@ -342,7 +940,7 @@ export function SettingsSearch() {
 					item.category.toLowerCase().includes(q) ||
 					item.keywords?.some((k) => k.toLowerCase().includes(q)),
 			)
-			.slice(0, 8);
+			.slice(0, 12);
 	}, [query, items]);
 
 	const handleSelect = (path: string) => {

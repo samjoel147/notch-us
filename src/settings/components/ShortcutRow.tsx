@@ -21,6 +21,28 @@ import {
 import type { IslandModule } from "../../core/types";
 
 /**
+ * Serialized ref-counted pause/resume so switching directly from one
+ * ShortcutRow to another never lets an unmounting row's "resume" race ahead
+ * of or overwrite the newly focused row's "pause".
+ */
+let pauseDepth = 0;
+let pauseChain: Promise<unknown> = Promise.resolve();
+
+function setShortcutPaused(paused: boolean) {
+	if (paused) {
+		pauseDepth++;
+		if (pauseDepth === 1) {
+			pauseChain = pauseChain.then(() => providerAction(SHORTCUTS_PROVIDER, "pause")).catch(() => {});
+		}
+	} else {
+		pauseDepth = Math.max(0, pauseDepth - 1);
+		if (pauseDepth === 0) {
+			pauseChain = pauseChain.then(() => providerAction(SHORTCUTS_PROVIDER, "resume")).catch(() => {});
+		}
+	}
+}
+
+/**
  * A global shortcut: click, then press the new combination (Esc cancels).
  * `label` names the action (a module's own page leaves the generic one);
  * `hint` turns off the "works from anywhere" line where the page says it once.
@@ -31,28 +53,35 @@ export function ShortcutRow({
 	label: actionLabel,
 	icon,
 	hint = true,
+	disabled = false,
 }: {
 	id: ShortcutId;
 	values: Record<string, unknown>;
 	label?: string;
 	icon?: ReactNode;
 	hint?: boolean;
+	disabled?: boolean;
 }) {
 	const t = useT();
 	const modules = useAllModules();
 	const def = shortcutSetting(id);
-	const status = useProvider<ShortcutsState>(SHORTCUTS_PROVIDER)?.[id];
+	const shortcutsState = useProvider<ShortcutsState>(SHORTCUTS_PROVIDER);
+	const status = shortcutsState?.[id];
 	const chosen = readSetting(values, def);
 	const [recording, setRecording] = useState(false);
 	const [held, setHeld] = useState<string[]>([]);
 	const [error, setError] = useState<string | null>(null);
-	const latestRef = useRef({ def, values, t, modules });
-	latestRef.current = { def, values, t, modules };
+	const latestRef = useRef({ def, values, t, modules, shortcutsState });
+	latestRef.current = { def, values, t, modules, shortcutsState };
 
 	useEffect(() => {
-		if (!recording) return;
+		if (disabled && recording) setRecording(false);
+	}, [disabled, recording]);
+
+	useEffect(() => {
+		if (!recording || disabled) return;
 		// The current combination would fire instead of reaching this window.
-		providerAction(SHORTCUTS_PROVIDER, "pause");
+		setShortcutPaused(true);
 		const stop = () => setRecording(false);
 		const onKey = (e: KeyboardEvent) => {
 			e.preventDefault();
@@ -61,10 +90,21 @@ export function ShortcutRow({
 			if (e.code === "Escape" && !modifiersOf(e).length) return stop();
 			const combo = comboOf(e);
 			if (!combo) return setHeld(modifiersOf(e));
-			const { def: curDef, values: curValues, t: curT, modules: curModules } = latestRef.current;
-			const other = shortcutStateIds(curValues).find(
-				(o) => o !== id && (readSetting(curValues, shortcutSetting(o)) ?? shortcutSetting(o).fallback) === combo,
-			);
+			const {
+				def: curDef,
+				values: curValues,
+				t: curT,
+				modules: curModules,
+				shortcutsState: curState,
+			} = latestRef.current;
+			const other = shortcutStateIds(curValues).find((o) => {
+				if (o === id) return false;
+				const oDef = shortcutSetting(o);
+				const oChosen = readSetting(curValues, oDef);
+				if (oChosen !== null) return oChosen === combo;
+				const activeKeys = curState?.[o]?.keys;
+				return activeKeys === combo || oDef.fallback === combo;
+			});
 			if (other)
 				setError(
 					curT("shortcuts.duplicate", {
@@ -86,9 +126,9 @@ export function ShortcutRow({
 			window.removeEventListener("keyup", onKey, true);
 			window.removeEventListener("blur", stop);
 			setHeld([]);
-			providerAction(SHORTCUTS_PROVIDER, "resume");
+			setShortcutPaused(false);
 		};
-	}, [recording, id]);
+	}, [recording, id, disabled]);
 
 	const keys = chosen ?? (def.fallback || null);
 	const label = recording
@@ -116,12 +156,14 @@ export function ShortcutRow({
 			}
 			desc={error ?? (taken ? t("shortcuts.taken", { keys: showKeys(taken) }) : hint ? t("shortcuts.desc") : undefined)}
 			descTone={error || taken ? "error" : undefined}
+			disabled={disabled}
 		>
 			<div className="flex flex-none items-center gap-2">
 				{hasDefault && chosen !== null && (
 					<button
 						type="button"
-						className="text-[12px] font-semibold text-text-faint hover:text-text"
+						disabled={disabled}
+						className="text-[12px] font-semibold text-text-faint hover:text-text disabled:cursor-not-allowed"
 						onClick={() => setSetting(def, null)}
 					>
 						{t("shortcuts.reset")}
@@ -129,12 +171,14 @@ export function ShortcutRow({
 				)}
 				<button
 					type="button"
+					disabled={disabled}
 					className={cn(
-						"h-8 min-w-30 rounded-[10px] bg-white/8 px-3 font-[Cascadia_Code,Consolas,monospace] text-[12px] text-text shadow-[inset_0_0_0_1px_var(--hairline)]",
+						"h-8 min-w-30 rounded-[10px] bg-white/8 px-3 font-[Cascadia_Code,Consolas,monospace] text-[12px] text-text shadow-[inset_0_0_0_1px_var(--hairline)] disabled:cursor-not-allowed",
 						!keys && "text-text-faint",
 						recording && "text-[#d97757] shadow-[inset_0_0_0_1.5px_#d97757]",
 					)}
 					onClick={() => {
+						if (disabled) return;
 						setError(null);
 						setRecording((r) => !r);
 					}}
@@ -145,6 +189,7 @@ export function ShortcutRow({
 				<IconButton
 					size="sm"
 					tone="danger"
+					disabled={disabled}
 					title={t("shortcuts.disable")}
 					className={cn((!keys || recording) && "invisible")}
 					onClick={() => setSetting(def, hasDefault ? "" : null)}

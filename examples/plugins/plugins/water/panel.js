@@ -2,6 +2,7 @@
 await island.ready;
 
 const glasses = document.getElementById("glasses");
+const glassesUnit = document.getElementById("glasses-unit");
 const panelTitle = document.getElementById("panel-title");
 const goalStatus = document.getElementById("goal-status");
 const next = document.getElementById("next");
@@ -23,6 +24,7 @@ async function render() {
 	const count = state.glasses || 0;
 	const target = Math.max(1, Number(island.settings.get("goal") || 8));
 	glasses.textContent = String(count);
+	glassesUnit.textContent = island.t("units.glasses");
 
 	const pct = Math.min(100, Math.round((count / target) * 100));
 	const offset = CIRCUMFERENCE * (1 - Math.min(1, count / target));
@@ -35,7 +37,7 @@ async function render() {
 		}
 	}
 
-	panelTitle.textContent = count >= target ? "🎉 Daily Goal Met!" : island.t("panel.title");
+	panelTitle.textContent = count >= target ? island.t("panel.goalMet") : island.t("panel.title");
 	goalStatus.textContent = island.t("panel.progress", {
 		count,
 		target,
@@ -45,6 +47,7 @@ async function render() {
 	drink.textContent = island.t("panel.drink");
 	bottle.textContent = island.t("panel.bottle");
 	undo.textContent = island.t("panel.undo");
+	undo.title = island.t("panel.undo");
 	undo.style.display = count > 0 ? "inline-block" : "none";
 
 	const [alarm] = await island.alarms.list();

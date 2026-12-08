@@ -1,9 +1,9 @@
 import { CheckIcon, CornerDownLeftIcon, MessageSquareReplyIcon, SendIcon, XIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { TextButton } from "../../../components/ui/button";
+import { Button, TextButton } from "../../../components/ui/button";
 import { Empty, SectionLabel } from "../../../components/ui/text";
-import { providerAction } from "../../../core/bridge";
+import { isTauri, providerAction } from "../../../core/bridge";
 import { useT } from "../../../core/i18n";
 import { useSetting } from "../../../core/settings";
 import { formatAgo, useNow } from "../../ai-agents/common/format";
@@ -17,6 +17,7 @@ const MAX_ROWS = 4;
 export function NotificationsPanel({ state }: { state: NotificationsState | undefined }) {
 	const t = useT();
 	const now = useNow(30_000);
+	const totalCount = state?.items.length ?? 0;
 	const items = state?.items.slice(0, MAX_ROWS) ?? [];
 	const unread = state?.items.some((i) => !i.read) ?? false;
 
@@ -29,6 +30,7 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 	const [replyingId, setReplyingId] = useState<number | null>(null);
 	const [replyText, setReplyText] = useState("");
 	const [feedback, setFeedback] = useState<{ id: number; message: string } | null>(null);
+	const [enabling, setEnabling] = useState(false);
 	const inputRef = useRef<HTMLInputElement>(null);
 	const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -56,28 +58,37 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 
 		const parsed = parseNotification(item.app, item.aumid, item.title, item.body);
 
-		// 1. Copy reply to clipboard if smart clipboard bridge is enabled
-		if (smartClipboardEnabled) {
+		let copied = false;
+		if (smartClipboardEnabled && !isTauri) {
 			try {
 				await navigator.clipboard.writeText(text);
+				copied = true;
 			} catch {
-				// Clipboard API fallback handled by OS if blocked
+				// Clipboard API may fail when window is unfocused
 			}
 		}
 
-		// 2. Dispatch backend action to focus app or launch protocol URI
-		providerAction(NOTIFICATIONS_PROVIDER, "reply", {
-			id: item.id,
-			text,
-			aumid: item.aumid,
-			app: item.app,
-			protocol: parsed.platform.protocolScheme,
-		});
+		// Dispatch backend action to copy (in Tauri), focus app, or launch protocol URI
+		try {
+			const res = await providerAction<{ opened?: boolean; copied?: boolean } | null>(NOTIFICATIONS_PROVIDER, "reply", {
+				id: item.id,
+				text,
+				aumid: item.aumid,
+				app: item.app,
+				protocol: parsed.platform.protocolScheme,
+			});
+			if (res && typeof res.copied === "boolean") {
+				copied = res.copied;
+			}
+		} catch {
+			// Ignore transient launch errors; feedback reflects honest clipboard state
+		}
 
-		// 3. Surface feedback to user
 		setFeedback({
 			id: item.id,
-			message: `Reply copied • Opening ${parsed.platform.name}...`,
+			message: copied
+				? t("notifications.reply.sentCopiedOpening", { app: parsed.platform.name })
+				: t("notifications.reply.sentOpening", { app: parsed.platform.name }),
 		});
 		setReplyingId(null);
 		setReplyText("");
@@ -108,9 +119,9 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 			<div className="mb-2 flex items-center justify-between">
 				<div className="flex items-center gap-2">
 					<SectionLabel>{t("notifications.title")}</SectionLabel>
-					{items.length > 0 && (
+					{totalCount > 0 && (
 						<span className="rounded-full bg-card px-2 py-0.5 text-[10px] font-semibold text-text-dim border border-hairline">
-							{items.length}
+							{totalCount}
 						</span>
 					)}
 				</div>
@@ -128,7 +139,56 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 
 			{/* Empty State */}
 			{items.length === 0 ? (
-				<Empty>{t("notifications.empty")}</Empty>
+				state?.access && state.access !== "allowed" ? (
+					<div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-4 text-center">
+						<p className="text-[12.5px] text-text-dim">{t(`notifications.access.${state.access}`)}</p>
+						{state.access === "noIdentity" && (
+							<>
+								<Button
+									variant="primary"
+									disabled={enabling}
+									onClick={async (e) => {
+										e.stopPropagation();
+										setEnabling(true);
+										try {
+											await providerAction(NOTIFICATIONS_PROVIDER, "enable");
+										} catch {
+											setEnabling(false);
+										}
+									}}
+								>
+									{enabling ? t("notifications.access.enabling") : t("notifications.access.enable")}
+								</Button>
+								<p className="text-[11px] text-text-faint">{t("notifications.access.how")}</p>
+							</>
+						)}
+						{state.access === "denied" && (
+							<Button
+								onClick={(e) => {
+									e.stopPropagation();
+									providerAction(NOTIFICATIONS_PROVIDER, "openPrivacy");
+								}}
+							>
+								{t("notifications.access.openPrivacy")}
+							</Button>
+						)}
+						{state.error && (
+							<>
+								<p className="text-[11px] text-danger">{state.error}</p>
+								<Button
+									onClick={(e) => {
+										e.stopPropagation();
+										providerAction(NOTIFICATIONS_PROVIDER, "openDeveloper");
+									}}
+								>
+									{t("notifications.access.openDeveloper")}
+								</Button>
+							</>
+						)}
+					</div>
+				) : (
+					<Empty>{t("notifications.empty")}</Empty>
+				)
 			) : (
 				<ul className="flex-1 list-none space-y-1.5 overflow-y-auto [scrollbar-width:none] pr-0.5" data-scroll>
 					{items.map((item) => {
@@ -185,7 +245,9 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 										<div className="flex items-center gap-1.5 mb-0.5">
 											<span className="truncate text-[13px] font-semibold text-text">{parsed.sender}</span>
 											{parsed.chatTitle && (
-												<span className="truncate text-[11px] text-text-dim">in {parsed.chatTitle}</span>
+												<span className="truncate text-[11px] text-text-dim">
+													{t("notifications.reply.inChat", { chat: parsed.chatTitle })}
+												</span>
 											)}
 											{platformBadgesEnabled && (
 												<span
@@ -215,7 +277,7 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 											<button
 												type="button"
 												className="grid size-7 place-items-center rounded-xl bg-card border border-hairline text-text-dim hover:text-text hover:bg-white/10 active:scale-95 transition-all"
-												title={`Reply to ${parsed.sender}`}
+												title={t("notifications.reply.title", { sender: parsed.sender })}
 												onClick={() => {
 													setReplyingId(item.id);
 													setReplyText("");
@@ -228,7 +290,7 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 										<button
 											type="button"
 											className="grid size-7 place-items-center rounded-xl bg-card border border-hairline text-text-dim hover:text-danger hover:bg-danger/10 active:scale-95 transition-all"
-											title="Dismiss"
+											title={t("notifications.reply.dismiss")}
 											onClick={() => {
 												providerAction(NOTIFICATIONS_PROVIDER, "dismiss", item.id);
 											}}
@@ -279,7 +341,7 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 													ref={inputRef}
 													type="text"
 													value={replyText}
-													placeholder={`Reply to ${parsed.sender}...`}
+													placeholder={t("notifications.reply.placeholder", { sender: parsed.sender })}
 													className="h-8 flex-1 rounded-xl bg-island/90 px-3 text-[12.5px] text-text placeholder:text-text-faint border border-hairline outline-none focus:border-accent transition-colors"
 													onChange={(e) => setReplyText(e.target.value)}
 													onKeyDown={(e) => handleKeyDown(e, item)}
@@ -289,7 +351,7 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 													type="button"
 													disabled={!replyText.trim()}
 													className="grid size-8 place-items-center rounded-xl bg-accent text-white disabled:opacity-40 hover:opacity-90 active:scale-95 transition-all shadow-sm"
-													title="Send reply (Enter)"
+													title={t("notifications.reply.fastSend")}
 													onClick={() => handleSendReply(item)}
 												>
 													<SendIcon size={13} />
@@ -298,7 +360,7 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 												<button
 													type="button"
 													className="grid size-8 place-items-center rounded-xl bg-card text-text-dim hover:text-text border border-hairline active:scale-95 transition-all"
-													title="Cancel (Esc)"
+													title={t("notifications.reply.cancel")}
 													onClick={() => {
 														setReplyingId(null);
 														setReplyText("");
@@ -309,9 +371,9 @@ export function NotificationsPanel({ state }: { state: NotificationsState | unde
 											</div>
 
 											<div className="flex items-center justify-between text-[10.5px] text-text-faint px-1">
-												<span>Press Enter to send · Esc to cancel</span>
+												<span>{t("notifications.reply.sendHint")}</span>
 												<span className="flex items-center gap-1">
-													<CornerDownLeftIcon size={10} /> Fast send
+													<CornerDownLeftIcon size={10} /> {t("notifications.reply.fastSend")}
 												</span>
 											</div>
 										</motion.div>

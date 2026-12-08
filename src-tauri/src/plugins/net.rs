@@ -1,12 +1,17 @@
 //! HTTP for the marketplace (indexes, packages) and for plugins' `net.fetch`.
 
 use std::collections::BTreeMap;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::io;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
+use ureq::config::Config;
+use ureq::http::Uri;
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 use super::package::MAX_PACKAGE_BYTES;
 use super::permissions::{Permission, allows_host};
@@ -14,79 +19,111 @@ use super::source::{Index, Source};
 
 const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FETCH_BYTES: u64 = 10 * 1024 * 1024;
-const USER_AGENT: &str = concat!("IslandForWindows/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("NotchUs/", env!("CARGO_PKG_VERSION"));
+
+fn is_public_v4(v4: Ipv4Addr) -> bool {
+    let o = v4.octets();
+    let is_this_network = o[0] == 0;
+    let is_cgnat = o[0] == 100 && (o[1] & 0xc0) == 64; // 100.64.0.0/10
+    let is_ietf_protocol = o[0] == 192 && o[1] == 0 && o[2] == 0; // 192.0.0.0/24
+    let is_benchmarking = o[0] == 198 && (o[1] & 0xfe) == 18; // 198.18.0.0/15
+    let is_reserved = (o[0] & 0xf0) == 240; // 240.0.0.0/4
+    !v4.is_loopback()
+        && !v4.is_private()
+        && !v4.is_link_local()
+        && !v4.is_unspecified()
+        && !v4.is_multicast()
+        && !v4.is_broadcast()
+        && !v4.is_documentation()
+        && !is_this_network
+        && !is_cgnat
+        && !is_ietf_protocol
+        && !is_benchmarking
+        && !is_reserved
+}
+
+fn is_public_v6(v6: Ipv6Addr) -> bool {
+    if let Some(mapped) = v6.to_ipv4_mapped() {
+        return is_public_v4(mapped);
+    }
+    let s = v6.segments();
+    let is_unique_local = (s[0] & 0xfe00) == 0xfc00; // fc00::/7
+    let is_link_local = (s[0] & 0xffc0) == 0xfe80; // fe80::/10
+    let is_site_local = (s[0] & 0xffc0) == 0xfec0; // fec0::/10
+    let is_nat64 = s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0; // 64:ff9b::/96
+    let is_doc = s[0] == 0x2001 && s[1] == 0x0db8; // 2001:db8::/32
+    let is_teredo = s[0] == 0x2001 && s[1] == 0x0000; // 2001::/32
+    !v6.is_loopback()
+        && !v6.is_unspecified()
+        && !v6.is_multicast()
+        && !is_unique_local
+        && !is_link_local
+        && !is_site_local
+        && !is_nat64
+        && !is_doc
+        && !is_teredo
+}
 
 fn is_public_ip(ip: IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => {
-            !v4.is_loopback()
-                && !v4.is_private()
-                && !v4.is_link_local()
-                && !v4.is_unspecified()
-                && !v4.is_multicast()
-                && !v4.is_broadcast()
-                && !v4.is_documentation()
-        }
-        IpAddr::V6(v6) => {
-            if let Some(mapped) = v6.to_ipv4_mapped() {
-                return is_public_ip(IpAddr::V4(mapped));
-            }
-            let seg0 = v6.segments()[0];
-            let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
-            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
-            !v6.is_loopback()
-                && !v6.is_unspecified()
-                && !v6.is_multicast()
-                && !is_unique_local
-                && !is_link_local
-        }
+        IpAddr::V4(v4) => is_public_v4(v4),
+        IpAddr::V6(v6) => is_public_v6(v6),
     }
 }
 
-fn check_public_url(url: &url::Url) -> Result<(), String> {
+/// Resolves DNS once per connection and rejects any non-public IP before TCP connect,
+/// eliminating DNS-rebinding TOCTOU while keeping TLS SNI and the `Host` header intact.
+#[derive(Debug, Default)]
+struct PublicResolver;
+
+impl Resolver for PublicResolver {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let addrs = DefaultResolver::default().resolve(uri, config, timeout)?;
+        if addrs.is_empty() || !addrs.iter().all(|addr| is_public_ip(addr.ip())) {
+            return Err(ureq::Error::Io(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "requests to private or local addresses aren't allowed",
+            )));
+        }
+        Ok(addrs)
+    }
+}
+
+fn check_url_basics(url: &url::Url) -> Result<(), String> {
     if url.scheme() != "https" {
         return Err("only https requests".into());
     }
-    let host = url.host_str().ok_or("no host")?;
-    let port = url.port_or_known_default().unwrap_or(443);
-    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
-        if !is_public_ip(ip) {
-            return Err("requests to private or local addresses aren't allowed".into());
-        }
-        return Ok(());
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("links with credentials aren't allowed".into());
     }
-    let addrs = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| format!("{host}: {e}"))?;
-    let mut any = false;
-    for addr in addrs {
-        any = true;
-        if !is_public_ip(addr.ip()) {
-            return Err("requests to private or local addresses aren't allowed".into());
-        }
-    }
-    if !any {
-        return Err(format!("{host}: could not resolve"));
+    if url.host_str().is_none() {
+        return Err("no host".into());
     }
     Ok(())
 }
 
-fn marketplace_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+fn public_agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
         .https_only(true)
         .http_status_as_error(false)
         .max_redirects(0)
+        .proxy(None)
         .timeout_global(Some(Duration::from_secs(30)))
         .user_agent(USER_AGENT)
-        .build()
-        .into()
+        .build();
+    ureq::Agent::with_parts(config, DefaultConnector::default(), PublicResolver)
 }
 
 fn marketplace_get(raw_url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
-    let agent = marketplace_agent();
+    let agent = public_agent();
     let mut current = url::Url::parse(raw_url).map_err(|e| format!("{raw_url}: {e}"))?;
     for _ in 0..=5 {
-        check_public_url(&current)?;
+        check_url_basics(&current)?;
         let res = agent
             .get(current.as_str())
             .call()
@@ -168,14 +205,11 @@ const FORBIDDEN_HEADERS: &[&str] = &[
 
 pub fn plugin_fetch(granted: &[Permission], req: FetchRequest) -> Result<FetchResponse, String> {
     let url = url::Url::parse(&req.url).map_err(|e| format!("{}: {e}", req.url))?;
-    if url.scheme() != "https" {
-        return Err("only https requests".into());
-    }
+    check_url_basics(&url)?;
     let host = url.host_str().ok_or("no host")?;
     if !allows_host(granted, host, url.port()) {
         return Err(format!("permission 'network:{host}' wasn't granted"));
     }
-    check_public_url(&url)?;
     let method = req.method.as_deref().unwrap_or("GET").to_ascii_uppercase();
     let mut builder = ureq::http::Request::builder()
         .method(method.as_str())
@@ -194,15 +228,9 @@ pub fn plugin_fetch(granted: &[Permission], req: FetchRequest) -> Result<FetchRe
     let request = builder.body(body).map_err(|e| e.to_string())?;
 
     // No redirects: each hop would need its own permission, so the plugin gets
-    // the 3xx and may follow it itself.
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent(USER_AGENT)
-        .build()
-        .into();
+    // the 3xx and may follow it itself. `public_agent()` resolves DNS once and
+    // validates every resolved IP before connecting directly to that SocketAddr.
+    let agent = public_agent();
     let mut res = agent.run(request).map_err(|e| e.to_string())?;
     let headers = res
         .headers()
@@ -235,10 +263,31 @@ mod tests {
         assert!(!is_public_ip("172.16.0.1".parse().unwrap()));
         assert!(!is_public_ip("192.168.1.1".parse().unwrap()));
         assert!(!is_public_ip("169.254.169.254".parse().unwrap()));
+        assert!(!is_public_ip("100.64.0.1".parse().unwrap()));
+        assert!(!is_public_ip("100.127.255.254".parse().unwrap()));
+        assert!(!is_public_ip("192.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("198.18.0.1".parse().unwrap()));
+        assert!(!is_public_ip("198.19.255.254".parse().unwrap()));
+        assert!(!is_public_ip("240.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("0.1.2.3".parse().unwrap()));
         assert!(!is_public_ip("::1".parse().unwrap()));
         assert!(!is_public_ip("fe80::1".parse().unwrap()));
         assert!(!is_public_ip("fc00::1".parse().unwrap()));
+        assert!(!is_public_ip("fec0::1".parse().unwrap()));
+        assert!(!is_public_ip("64:ff9b::127.0.0.1".parse().unwrap()));
+        assert!(!is_public_ip("2001:db8::1".parse().unwrap()));
+        assert!(!is_public_ip("2001::1".parse().unwrap()));
+        assert!(!is_public_ip("::ffff:100.64.0.1".parse().unwrap()));
         assert!(is_public_ip("8.8.8.8".parse().unwrap()));
         assert!(is_public_ip("1.1.1.1".parse().unwrap()));
+        assert!(is_public_ip("2606:4700:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn rejects_userinfo_and_non_https() {
+        assert!(check_url_basics(&url::Url::parse("https://user:pw@example.com/a").unwrap()).is_err());
+        assert!(check_url_basics(&url::Url::parse("https://user@example.com/a").unwrap()).is_err());
+        assert!(check_url_basics(&url::Url::parse("http://example.com/a").unwrap()).is_err());
+        assert!(check_url_basics(&url::Url::parse("https://example.com/a").unwrap()).is_ok());
     }
 }

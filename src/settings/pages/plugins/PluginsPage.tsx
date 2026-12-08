@@ -139,7 +139,7 @@ function InstalledRow({ plugin, enabled }: { plugin: PluginInfo; enabled: boolea
 }
 
 /** Load a plugin from a folder while writing it. */
-const DOCS_URL = "https://github.com/HeyyCzer/windows-island/tree/main/docs/plugins";
+const DOCS_URL = "https://github.com/samjoel147/notch-us/tree/main/docs/plugins";
 const openDocs = () => (isTauri ? command("open_external", { url: DOCS_URL }) : window.open(DOCS_URL, "_blank"));
 
 function DeveloperMode() {
@@ -212,17 +212,19 @@ function Marketplace({ onSources }: { onSources: () => void }) {
 	const t = useT();
 	const localize = useLocalize();
 	const [catalog, setCatalog] = useState<CatalogSource[] | null>(null);
+	const [catalogError, setCatalogError] = useState<string | null>(null);
 	const [pending, setPending] = useState<Pending | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
 	const load = useCallback(async () => {
 		setCatalog(null);
+		setCatalogError(null);
 		try {
 			setCatalog((await command<CatalogSource[]>("plugin_catalog")) ?? []);
 		} catch (e) {
 			setCatalog([]);
-			setError(message(e));
+			setCatalogError(message(e));
 		}
 	}, []);
 	useEffect(() => {
@@ -238,6 +240,8 @@ function Marketplace({ onSources }: { onSources: () => void }) {
 				source: pending.source.id,
 				id: pending.entry.id,
 				approved: pending.entry.permissions,
+				version: pending.entry.version,
+				sha256: pending.entry.sha256,
 			});
 			setPending(null);
 			await load();
@@ -252,8 +256,20 @@ function Marketplace({ onSources }: { onSources: () => void }) {
 	if (!catalog.length)
 		return (
 			<Card className="flex flex-col items-center gap-3 py-8">
-				<Empty>{t("plugins.marketplace.empty")}</Empty>
-				<Button onClick={onSources}>{t("plugins.tabs.sources")}</Button>
+				{catalogError ? (
+					<Desc tone="error">{t("plugins.marketplace.error", { error: catalogError })}</Desc>
+				) : (
+					<Empty>{t("plugins.marketplace.empty")}</Empty>
+				)}
+				<div className="flex gap-2">
+					{catalogError && (
+						<Button onClick={load}>
+							<RefreshCwIcon size={13} />
+							{t("plugins.marketplace.refresh")}
+						</Button>
+					)}
+					<Button onClick={onSources}>{t("plugins.tabs.sources")}</Button>
+				</div>
 			</Card>
 		);
 

@@ -26,7 +26,7 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Re-scan sessions about once a second (they come and go).
 const RESCAN_EVERY: u32 = 30;
 
-pub fn level_loop(hub: Arc<Hub>, playing: Arc<AtomicBool>) {
+pub fn level_loop(hub: Arc<Hub>, playing: Arc<AtomicBool>, enabled: Arc<AtomicBool>) {
     let mut enumerator: Option<IMMDeviceEnumerator> = unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()
@@ -34,7 +34,7 @@ pub fn level_loop(hub: Arc<Hub>, playing: Arc<AtomicBool>) {
     let mut meters: Vec<IAudioMeterInformation> = Vec::new();
     let mut tick = 0u32;
     loop {
-        if !playing.load(Ordering::Relaxed) {
+        if !enabled.load(Ordering::Relaxed) || !playing.load(Ordering::Relaxed) {
             meters.clear();
             tick = 0;
             std::thread::sleep(Duration::from_millis(250));

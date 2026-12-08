@@ -113,9 +113,9 @@ jobs:
         with:
           tauriScript: bun tauri
           tagName: v__VERSION__
-          releaseName: Island for Windows v__VERSION__
+          releaseName: Notch Us v__VERSION__
           releaseBody: ${{ steps.notes.outputs.body }}
-          uploadUpdaterJson: false
+          uploadUpdaterJson: true
           releaseDraft: false
           prerelease: false
 

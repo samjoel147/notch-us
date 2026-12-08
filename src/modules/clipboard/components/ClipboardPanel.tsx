@@ -16,138 +16,74 @@ import {
 	XIcon,
 } from "lucide-react";
 import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { TextButton } from "../../../components/ui/button";
-import { providerAction } from "../../../core/bridge";
+import { isTauri, providerAction } from "../../../core/bridge";
 import { cn } from "../../../core/cn";
-import { type Translate, useT } from "../../../core/i18n";
+import { type MessageKey, type Translate, useT } from "../../../core/i18n";
 import { useIsland } from "../../../core/island";
 import { useSetting } from "../../../core/settings";
 import { formatAgo, useNow } from "../../ai-agents/common/format";
 import { attachFiles, draftRequest, requestAskFocus, useAskEnabled } from "../../ask/store";
 import { addToShelf } from "../../shelf/actions";
+import { type ColorFormats, detectColor, detectColorFormats } from "../colors";
 import { clipboardSettings } from "../settings";
-import { CLIPBOARD_PROVIDER, CLIPBOARD_YELLOW, type ClipboardState, type ClipItem, clipAction } from "../types";
+import {
+	CLIPBOARD_PROVIDER,
+	CLIPBOARD_YELLOW,
+	type ClipboardState,
+	type ClipItem,
+	clipAction,
+	writeClipboardText,
+} from "../types";
 
 const DRAG_THRESHOLD = 5;
 /** How long "Copied!" / "Kept" stays on a row. */
 const FEEDBACK_MS = 1400;
 
+export type SecretType =
+	| "anthropic"
+	| "openai"
+	| "github"
+	| "aws"
+	| "jwt"
+	| "slack"
+	| "private_key"
+	| "bearer"
+	| "token";
+
 export interface SecretInfo {
-	type: string;
-	label: string;
+	type: SecretType;
+	labelKey: MessageKey;
 }
 
 /** Identifies sensitive API tokens, private keys, and authorization secrets. */
 export function detectSecret(text: string | null | undefined): SecretInfo | null {
 	if (!text) return null;
-	if (/sk-ant-[a-zA-Z0-9_-]{10,}/i.test(text)) return { type: "anthropic", label: "Anthropic API Key" };
-	if (/sk-[a-zA-Z0-9_-]{20,}/i.test(text)) return { type: "openai", label: "OpenAI API Key" };
-	if (/(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{20,}/.test(text)) return { type: "github", label: "GitHub Token" };
-	if (/(?:AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}/.test(text)) return { type: "aws", label: "AWS Key" };
+	if (/sk-ant-[a-zA-Z0-9_-]{10,}/i.test(text)) return { type: "anthropic", labelKey: "clipboard.secrets.anthropic" };
+	if (/sk-[a-zA-Z0-9_-]{20,}/i.test(text)) return { type: "openai", labelKey: "clipboard.secrets.openai" };
+	if (/(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{20,}/.test(text))
+		return { type: "github", labelKey: "clipboard.secrets.github" };
+	if (/(?:AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}/.test(text)) return { type: "aws", labelKey: "clipboard.secrets.aws" };
 	if (/eyJ[a-zA-Z0-9_-]{10,}\.eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]+/.test(text))
-		return { type: "jwt", label: "JWT Token" };
-	if (/xox[baprs]-[0-9a-zA-Z]{10,48}/.test(text)) return { type: "slack", label: "Slack Token" };
-	if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text)) return { type: "private_key", label: "Private Key" };
-	if (/(?:bearer\s+[a-zA-Z0-9_\-.]{25,})/i.test(text)) return { type: "bearer", label: "Bearer Token" };
+		return { type: "jwt", labelKey: "clipboard.secrets.jwt" };
+	if (/xox[baprs]-[0-9a-zA-Z]{10,48}/.test(text)) return { type: "slack", labelKey: "clipboard.secrets.slack" };
+	if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text))
+		return { type: "private_key", labelKey: "clipboard.secrets.private_key" };
+	if (/(?:bearer\s+[a-zA-Z0-9_\-.]{25,})/i.test(text)) return { type: "bearer", labelKey: "clipboard.secrets.bearer" };
 	if (/(?:api[_-]?key|secret[_-]?key|auth[_-]?token)[\s:=]+['"]?[a-zA-Z0-9_-]{16,}['"]?/i.test(text))
-		return { type: "token", label: "API Secret" };
+		return { type: "token", labelKey: "clipboard.secrets.token" };
 	return null;
 }
 
-export interface ColorFormats {
-	hex: string;
-	rgb: string;
-	hsl: string;
-}
-
-/** Detects and converts CSS color codes (HEX, RGB) into multi-format conversions. */
-export function detectColorFormats(text: string | null | undefined): ColorFormats | null {
-	if (!text) return null;
-	const trimmed = text.trim();
-
-	// HEX Match
-	const hexMatch = trimmed.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
-	if (hexMatch) {
-		let c = hexMatch[1];
-		if (c.length === 3) {
-			c = c
-				.split("")
-				.map((x) => x + x)
-				.join("");
-		}
-		const num = Number.parseInt(c, 16);
-		const r = (num >> 16) & 255;
-		const g = (num >> 8) & 255;
-		const b = num & 255;
-		return {
-			hex: `#${c.toUpperCase()}`,
-			rgb: `rgb(${r}, ${g}, ${b})`,
-			hsl: rgbToHsl(r, g, b),
-		};
-	}
-
-	// RGB Match
-	const rgbMatch = trimmed.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i);
-	if (rgbMatch) {
-		const r = Math.min(255, Number.parseInt(rgbMatch[1], 10));
-		const g = Math.min(255, Number.parseInt(rgbMatch[2], 10));
-		const b = Math.min(255, Number.parseInt(rgbMatch[3], 10));
-		const hex = `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1).toUpperCase()}`;
-		return {
-			hex,
-			rgb: `rgb(${r}, ${g}, ${b})`,
-			hsl: rgbToHsl(r, g, b),
-		};
-	}
-
-	return null;
-}
-
-function rgbToHsl(r: number, g: number, b: number): string {
-	const rn = r / 255;
-	const gn = g / 255;
-	const bn = b / 255;
-	const max = Math.max(rn, gn, bn);
-	const min = Math.min(rn, gn, bn);
-	let h = 0;
-	let s = 0;
-	const l = (max + min) / 2;
-
-	if (max !== min) {
-		const d = max - min;
-		s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-		switch (max) {
-			case rn:
-				h = (gn - bn) / d + (gn < bn ? 6 : 0);
-				break;
-			case gn:
-				h = (bn - rn) / d + 2;
-				break;
-			case bn:
-				h = (rn - gn) / d + 4;
-				break;
-		}
-		h /= 6;
-	}
-
-	return `hsl(${Math.round(h * 360)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`;
-}
-
-/** Detects CSS color codes (HEX, RGB, HSL) to display a live swatch. */
-export function detectColor(text: string | null | undefined): string | null {
-	if (!text) return null;
-	const trimmed = text.trim();
-	if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) return trimmed;
-	if (/^(rgb|hsl)a?\([^)]+\)$/i.test(trimmed)) return trimmed;
-	return null;
-}
+export { type ColorFormats, detectColor, detectColorFormats };
 
 /** What the item is, on one line ("Picture 1920×1080", "3 files", the text). */
 export function clipTitle(t: Translate, item: ClipItem, maskSecret = false): string {
 	if (maskSecret && item.kind === "text") {
 		const secret = detectSecret(item.preview);
 		if (secret) {
-			return `•••••••••••••••• (${t("clipboard.secretMasked", { type: secret.label })})`;
+			return `•••••••••••••••• (${t("clipboard.secretMasked", { type: t(secret.labelKey) })})`;
 		}
 	}
 	if (item.kind === "image") {
@@ -165,12 +101,26 @@ export function clipTitle(t: Translate, item: ClipItem, maskSecret = false): str
  * opened the island), then the history. `hero` comes from the module view so
  * the panel size matches.
  */
+interface ImagePreviewPopover {
+	thumb: string;
+	left: number;
+	top: number;
+}
+
 export function ClipboardPanel({ state, hero }: { state: ClipboardState | undefined; hero: boolean }) {
 	const t = useT();
 	const maskSecrets = useSetting(clipboardSettings.maskSecrets);
+	const captureColors = useSetting(clipboardSettings.captureColors);
 	const [unmasked, setUnmasked] = useState<Record<number, boolean>>({});
 	const [search, setSearch] = useState("");
 	const [category, setCategory] = useState<"all" | "text" | "image" | "files" | "color">("all");
+	const [hoverImage, setHoverImage] = useState<ImagePreviewPopover | null>(null);
+
+	useEffect(() => {
+		if (!captureColors && category === "color") {
+			setCategory("all");
+		}
+	}, [captureColors, category]);
 
 	const toggleUnmask = (id: number) => {
 		setUnmasked((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -182,19 +132,32 @@ export function ClipboardPanel({ state, hero }: { state: ClipboardState | undefi
 	const sorted = [...listItems].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
 
 	const filtered = sorted.filter((item) => {
+		const secret = item.kind === "text" ? detectSecret(item.preview) : null;
+		const isMasked = Boolean(maskSecrets && secret && !unmasked[item.id]);
+
 		if (category === "color") {
-			if (item.kind !== "text" || !detectColor(item.preview)) return false;
+			if (!captureColors || isMasked || item.kind !== "text" || !detectColor(item.preview)) return false;
 		} else if (category !== "all" && item.kind !== category) {
 			return false;
 		}
 
 		if (!search.trim()) return true;
 		const q = search.toLowerCase();
-		if (item.preview?.toLowerCase().includes(q)) return true;
+		if (!isMasked && item.preview?.toLowerCase().includes(q)) return true;
 		if (item.source?.toLowerCase().includes(q)) return true;
 		if (item.kind === "files" && item.names.some((n) => n.toLowerCase().includes(q))) return true;
 		return false;
 	});
+
+	const filterTabs = [
+		{ id: "all" as const, label: t("clipboard.filters.all") },
+		{ id: "text" as const, label: t("clipboard.filters.text"), icon: <TextIcon size={10} /> },
+		{ id: "image" as const, label: t("clipboard.filters.images"), icon: <ImageIcon size={10} /> },
+		{ id: "files" as const, label: t("clipboard.filters.files"), icon: <FolderIcon size={10} /> },
+		...(captureColors
+			? [{ id: "color" as const, label: t("clipboard.filters.colors"), icon: <PaletteIcon size={10} /> }]
+			: []),
+	];
 
 	return (
 		<div className="flex h-full flex-col gap-2 select-none" onClick={(e) => e.stopPropagation()}>
@@ -233,15 +196,7 @@ export function ClipboardPanel({ state, hero }: { state: ClipboardState | undefi
 
 					{/* Category Filter Chips */}
 					<div className="flex items-center gap-1">
-						{(
-							[
-								{ id: "all", label: "All" },
-								{ id: "text", label: "Text", icon: <TextIcon size={10} /> },
-								{ id: "image", label: "Images", icon: <ImageIcon size={10} /> },
-								{ id: "files", label: "Files", icon: <FolderIcon size={10} /> },
-								{ id: "color", label: "Colors", icon: <PaletteIcon size={10} /> },
-							] as const
-						).map((cat) => (
+						{filterTabs.map((cat) => (
 							<button
 								key={cat.id}
 								type="button"
@@ -271,8 +226,10 @@ export function ClipboardPanel({ state, hero }: { state: ClipboardState | undefi
 								key={item.id}
 								item={item}
 								maskSecrets={maskSecrets}
+								captureColors={captureColors}
 								unmasked={!!unmasked[item.id]}
 								onToggleUnmask={() => toggleUnmask(item.id)}
+								onHoverImage={setHoverImage}
 							/>
 						))}
 					</ul>
@@ -284,8 +241,10 @@ export function ClipboardPanel({ state, hero }: { state: ClipboardState | undefi
 							key={item.id}
 							item={item}
 							maskSecrets={maskSecrets}
+							captureColors={captureColors}
 							unmasked={!!unmasked[item.id]}
 							onToggleUnmask={() => toggleUnmask(item.id)}
+							onHoverImage={setHoverImage}
 						/>
 					))}
 					{!items.length && (
@@ -298,6 +257,24 @@ export function ClipboardPanel({ state, hero }: { state: ClipboardState | undefi
 					)}
 				</ul>
 			)}
+
+			{/* Unclipped Floating Image Hover Popover */}
+			{hoverImage &&
+				typeof document !== "undefined" &&
+				createPortal(
+					<div
+						className="pointer-events-none fixed z-50 rounded-2xl bg-black/90 backdrop-blur-2xl border border-white/20 p-1.5 shadow-2xl"
+						style={{ left: hoverImage.left, top: hoverImage.top }}
+					>
+						<img
+							className="max-h-48 max-w-64 rounded-xl object-contain"
+							src={hoverImage.thumb}
+							alt=""
+							draggable={false}
+						/>
+					</div>,
+					document.body,
+				)}
 		</div>
 	);
 }
@@ -320,10 +297,14 @@ function useItemActions(item: ClipItem) {
 		copy: () => clipAction("copy", item.id).then(() => flash("copied")),
 		copyCustom: async (text: string, label: string) => {
 			try {
-				await navigator.clipboard.writeText(text);
+				if (isTauri) {
+					await writeClipboardText(text);
+				} else {
+					await navigator.clipboard.writeText(text);
+				}
 				flash(label);
 			} catch {
-				clipAction("copy", item.id).then(() => flash("copied"));
+				// Do not overwrite clipboard with unconverted original item
 			}
 		},
 		pin: () => clipAction("pin", item.id),
@@ -374,30 +355,45 @@ function useDragOut(item: ClipItem) {
 	};
 }
 
-function Visual({ item, size, isMasked }: { item: ClipItem; size: number; isMasked?: boolean }) {
-	const [hovered, setHovered] = useState(false);
-
+function Visual({
+	item,
+	size,
+	isMasked,
+	captureColors,
+	onHoverImage,
+}: {
+	item: ClipItem;
+	size: number;
+	isMasked?: boolean;
+	captureColors: boolean;
+	onHoverImage: (preview: ImagePreviewPopover | null) => void;
+}) {
 	if (item.kind === "image" && item.thumb) {
+		const thumb = item.thumb;
 		return (
-			<div className="relative flex-none" onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+			<div
+				className="relative flex-none"
+				onMouseEnter={(e) => {
+					const r = e.currentTarget.getBoundingClientRect();
+					onHoverImage({
+						thumb,
+						left: Math.min(window.innerWidth - 270, Math.max(8, r.right + 10)),
+						top: Math.max(8, Math.min(window.innerHeight - 210, r.top - 32)),
+					});
+				}}
+				onMouseLeave={() => onHoverImage(null)}
+			>
 				<img
 					className="flex-none rounded-[8px] bg-white/6 object-cover border border-white/10"
-					src={item.thumb}
+					src={thumb}
 					alt=""
 					draggable={false}
 					style={{ width: size, height: size }}
 				/>
-
-				{/* Floating Magnified Image Popover on Hover */}
-				{hovered && (
-					<div className="absolute left-10 -top-12 z-50 rounded-2xl bg-black/90 backdrop-blur-2xl border border-white/20 p-1.5 shadow-2xl pointer-events-none">
-						<img className="max-h-48 max-w-64 rounded-xl object-contain" src={item.thumb} alt="" draggable={false} />
-					</div>
-				)}
 			</div>
 		);
 	}
-	const color = item.kind === "text" && !isMasked ? detectColor(item.preview) : null;
+	const color = captureColors && item.kind === "text" && !isMasked ? detectColor(item.preview) : null;
 	if (color) {
 		return (
 			<span
@@ -441,20 +437,24 @@ function Meta({ item }: { item: ClipItem }) {
 function Row({
 	item,
 	maskSecrets,
+	captureColors,
 	unmasked,
 	onToggleUnmask,
+	onHoverImage,
 }: {
 	item: ClipItem;
 	maskSecrets: boolean;
+	captureColors: boolean;
 	unmasked: boolean;
 	onToggleUnmask: () => void;
+	onHoverImage: (preview: ImagePreviewPopover | null) => void;
 }) {
 	const t = useT();
 	const a = useItemActions(item);
 	const drag = useDragOut(item);
 	const secret = item.kind === "text" ? detectSecret(item.preview) : null;
 	const isMasked = Boolean(maskSecrets && secret && !unmasked);
-	const colorFormats = item.kind === "text" && !isMasked ? detectColorFormats(item.preview) : null;
+	const colorFormats = captureColors && item.kind === "text" && !isMasked ? detectColorFormats(item.preview) : null;
 
 	return (
 		<li
@@ -464,7 +464,7 @@ function Row({
 			onClick={a.copy}
 			{...drag}
 		>
-			<Visual item={item} size={36} isMasked={isMasked} />
+			<Visual item={item} size={36} isMasked={isMasked} captureColors={captureColors} onHoverImage={onHoverImage} />
 			<div className="flex min-w-0 flex-1 flex-col gap-px">
 				<div className="flex items-center gap-1.5 min-w-0">
 					{item.pinned && (
@@ -473,14 +473,14 @@ function Row({
 							className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-[#FFD60A]/15 border border-[#FFD60A]/30 text-[#FFD60A] text-[9px] font-bold"
 						>
 							<PinIcon size={9} className="flex-none fill-[currentColor]" />
-							<span>PIN</span>
+							<span>{t("clipboard.pinBadge")}</span>
 						</span>
 					)}
 					{isMasked ? (
 						<span className="truncate text-[12.5px] font-mono tracking-wider text-[#FF9F0A]">
 							••••••••••••••••{" "}
 							<span className="font-sans text-[11px] font-normal text-text-dim">
-								({t("clipboard.secretMasked", { type: secret?.label ?? "Secret" })})
+								({t("clipboard.secretMasked", { type: t(secret ? secret.labelKey : "clipboard.secrets.generic") })})
 							</span>
 						</span>
 					) : (
@@ -497,7 +497,7 @@ function Row({
 								? t("clipboard.copiedAgain")
 								: a.done === "kept"
 									? t("clipboard.kept")
-									: `Copied ${a.done}!`}
+									: t("clipboard.copiedFormat", { format: a.done })}
 						</span>
 					</span>
 				) : (
@@ -586,7 +586,7 @@ function Hero({ item }: { item: ClipItem }) {
 							className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded-md bg-[#FFD60A]/15 border border-[#FFD60A]/30 text-[#FFD60A] text-[9px] font-bold"
 						>
 							<PinIcon size={9} className="flex-none fill-[currentColor]" />
-							<span>PIN</span>
+							<span>{t("clipboard.pinBadge")}</span>
 						</span>
 					)}
 					<span className="truncate text-[13px] font-semibold">{clipTitle(t, item)}</span>

@@ -1,8 +1,8 @@
-# Privacy Policy — Island for Windows
+# Privacy Policy — Notch Us
 
-*Last updated: October 26, 2026*
+*Last updated: December 8, 2026*
 
-Island for Windows ("the app") is a free, open-source desktop app published at [github.com/HeyyCzer/windows-island](https://github.com/HeyyCzer/windows-island). This policy explains what data the app touches, where it goes and how to remove it.
+Notch Us ("the app") is a free, open-source desktop app published at [github.com/samjoel147/notch-us](https://github.com/samjoel147/notch-us). This policy explains what data the app touches, where it goes and how to remove it.
 
 ## The short version
 
@@ -18,10 +18,11 @@ Island for Windows ("the app") is a free, open-source desktop app published at [
 | Settings | `%APPDATA%\com.heyyczer.dynamicisland\settings.json` | Remember your preferences |
 | Tokens and private links (Google Calendar and Spotify refresh tokens, GitHub token, private calendar feed URLs) | Windows Credential Manager | Keep secrets out of plain-text files |
 | Shelf items (paths to files you dropped, not the files) | `%APPDATA%\com.heyyczer.dynamicisland\shelf.json` | Keep the shelf between restarts |
+| Installed plugins, source list, file hashes, granted permissions and each plugin's own storage | `%APPDATA%\com.heyyczer.dynamicisland\plugins\` | Run plugins you choose to install, verify their files haven't changed and keep their settings/data |
 | Screenshots and attachments for Ask Claude, clipboard pictures | `%APPDATA%\com.heyyczer.dynamicisland\` and, when you choose to keep a picture, *Pictures\Screenshots* | Attach them to a question or let you drag them out |
 | Calendar events, clipboard text, mirrored notifications, now-playing info, system stats, the text read off the screen by Find on screen | Memory only | Show them in the island; gone when the app closes |
 
-The app reads, without uploading anywhere, information Windows and other apps already keep on your computer: media playback info, Windows notifications (only after you enable the Notifications module), the clipboard (anything copied by password managers is ignored), battery, volume, Bluetooth devices, performance counters, and Claude Code's local transcripts and settings in `~/.claude`.
+The app reads, without uploading anywhere, information Windows and other apps already keep on your computer: media playback info, Windows notifications (only after you enable the Notifications module), the clipboard (anything copied by password managers is ignored), battery, volume, Bluetooth devices, performance counters, and local AI coding agent state for **Claude Code** (`~/.claude`), **Antigravity** (local language server / session logs) and **Codex** (`~/.codex`).
 
 ## How your data is protected
 
@@ -35,7 +36,7 @@ Because the app has no server, none of your data ever reaches us, so there is no
 - **Local only.** The app's built-in servers (the local API, the Claude Code bridge and the sign-in redirect) listen on `127.0.0.1` only and cannot be reached from your network or the internet.
 - **Sensitive clipboard content skipped.** Anything password managers mark as private is never read, and clipboard pictures saved for dragging are deleted every time the app starts.
 - **Revocation.** **Disconnect** revokes the Google token with Google and deletes it from your computer.
-- **Open source.** All of the app's code is public at [github.com/HeyyCzer/windows-island](https://github.com/HeyyCzer/windows-island), so anyone can check how data is handled. Security problems can be reported through the repository's issues.
+- **Open source.** All of the app's code is public at [github.com/samjoel147/notch-us](https://github.com/samjoel147/notch-us), so anyone can check how data is handled. Security problems can be reported through the repository's issues.
 
 ## Online services
 
@@ -71,11 +72,22 @@ Calendar links you add are fetched directly from the server that hosts them. The
 
 To count open issues for the repositories you follow, the app calls `api.github.com`, anonymously or with your GitHub CLI login or a token you provide (stored in the Windows Credential Manager).
 
-### Claude Code and Anthropic
+### AI Agents (Claude Code, Antigravity, Codex) and Anthropic
 
-- **Plan limits:** the app sends the OAuth token that Claude Code already keeps in `~/.claude/.credentials.json` to `api.anthropic.com` only, to read your usage limits.
-- **Ask Claude:** questions, and any screenshot or file you attach, are passed to the Claude Code CLI (`claude -p`) installed on your computer, which sends them to Anthropic under your own Claude account. [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy) applies to that.
-- **Integration:** when you enable it, the app adds hooks and a statusline bridge to `~/.claude/settings.json` (with a backup). These send session status only to the app itself on `127.0.0.1`.
+- **Claude Code:**
+  - **Plan limits:** the app sends the OAuth token that Claude Code already keeps in `~/.claude/.credentials.json` to `api.anthropic.com` only, to read your usage limits.
+  - **Ask Claude:** questions, and any screenshot or file you attach, are passed to the Claude Code CLI (`claude -p`) installed on your computer, which sends them to Anthropic under your own Claude account. [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy) applies to that.
+  - **Integration:** when you enable it, the app adds hooks and a statusline bridge to `~/.claude/settings.json` (with a backup). These send session status only to the app itself on `127.0.0.1`.
+- **Antigravity:** reads local Antigravity session logs and communicates only with the local Antigravity language server process running on `127.0.0.1` on your computer to show turn status, token counts and quota. Nothing is sent by the app to external servers.
+- **Codex:** reads local Codex CLI rollout/session files in `~/.codex` on your computer to show active turns and usage. Nothing is uploaded by the app.
+
+### Plugins and third-party sources
+
+Plugins are optional and run in sandboxed iframes without direct network or storage access.
+
+- **Sources and marketplace:** when you add a plugin source (such as a GitHub repository or an HTTPS `island-plugins.json` URL), the app fetches that index and any package archives you install directly from that source over HTTPS (verifying package SHA-256 hashes and rejecting private/local network addresses).
+- **Permissions:** a plugin can only access capabilities you approve before installing — `network:<host>` (HTTPS requests to declared public hosts), `fs:read:<pattern>` (read-only access to matched files under `$HOME`, `$APPDATA`, `$LOCALAPPDATA` or `$DOCUMENTS`), `clipboard:read` / `clipboard:write`, `open-url`, or `provider:music` / `provider:monitor`.
+- **Third-party code:** sources and plugins are published by their respective authors, not by Notch Us, and their own privacy practices apply when you grant a plugin `network:<host>` access.
 
 ### YouTube
 
@@ -96,6 +108,7 @@ When the app talks to Google, Spotify, GitHub, Anthropic or YouTube, those compa
 ## Deleting your data
 
 - Disconnect Google Calendar or Spotify, or remove GitHub tokens and feeds, in **Settings**.
+- Remove installed plugins and third-party sources in **Settings → Plugins** (which also deletes each plugin's stored data and settings).
 - Uninstall the app and delete `%APPDATA%\com.heyyczer.dynamicisland`.
 - Disabling the Claude Code integration in **Settings** restores your previous `~/.claude/settings.json`.
 
@@ -109,4 +122,4 @@ Changes to this policy are published in this file, with the date at the top upda
 
 ## Contact
 
-Questions or requests: open an issue at [github.com/HeyyCzer/windows-island/issues](https://github.com/HeyyCzer/windows-island/issues).
+Questions or requests: open an issue at [github.com/samjoel147/notch-us/issues](https://github.com/samjoel147/notch-us/issues).

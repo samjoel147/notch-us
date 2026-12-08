@@ -179,13 +179,16 @@ pub fn set_glass_level(app: tauri::AppHandle, level: GlassLevel) {
 }
 
 #[cfg(windows)]
-pub use imp::{restack, setup};
+pub use imp::{on_monitor_moved, restack, setup};
 
 #[cfg(not(windows))]
 pub fn setup(_: &tauri::AppHandle) {}
 
 #[cfg(not(windows))]
 pub fn restack() {}
+
+#[cfg(not(windows))]
+pub fn on_monitor_moved(_: &tauri::AppHandle) {}
 
 #[cfg(windows)]
 mod imp {
@@ -221,7 +224,8 @@ mod imp {
     };
     use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
     use windows::Win32::Graphics::Gdi::{
-        CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN, RGN_OR, SetWindowRgn,
+        CombineRgn, CreateEllipticRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN,
+        RGN_AND, RGN_DIFF, RGN_OR, SetWindowRgn,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
@@ -238,7 +242,7 @@ mod imp {
         SET_WINDOW_POS_FLAGS, SW_HIDE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
         WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        WS_POPUP,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
     use windows::core::{BOOL, GUID, HSTRING, Interface, PCWSTR, Ref, implement, w};
     use windows_numerics::{Matrix3x2, Vector2, Vector3};
@@ -252,6 +256,8 @@ mod imp {
     static ISLAND: AtomicIsize = AtomicIsize::new(0);
     /// Last frame applied (window rect + outline), so unchanged frames cost nothing.
     static LAST: Mutex<Option<Frame>> = Mutex::new(None);
+    /// Last CSS-space shapes reported by the frontend, reused when moving monitors.
+    static LAST_CSS: Mutex<Option<Vec<GlassShape>>> = Mutex::new(None);
 
     #[derive(PartialEq)]
     struct Frame {
@@ -325,11 +331,13 @@ mod imp {
                 ..Default::default()
             };
             RegisterClassW(&wc);
-            // No GDI surface: the window's content is only the composition
-            // visual. It takes clicks only inside its region (the island's
-            // outline), where the island is on top anyway.
-            let ex =
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            // Purely visual composition backdrop: `WS_EX_TRANSPARENT` ensures clicks
+            // always pass through to the island or desktop apps underneath.
+            let ex = WS_EX_NOREDIRECTIONBITMAP
+                | WS_EX_TOOLWINDOW
+                | WS_EX_NOACTIVATE
+                | WS_EX_TOPMOST
+                | WS_EX_TRANSPARENT;
             CreateWindowExW(
                 WINDOW_EX_STYLE(ex.0),
                 class,
@@ -624,27 +632,68 @@ mod imp {
         }
     }
 
-    /// Where the glass takes clicks: the outline grown by a pixel, so the
-    /// (aliased) region never cuts into the anti-aliased edge.
+    /// Matches the island's physical outline as closely as GDI regions allow.
     unsafe fn hit_region(shapes: &[PhysicalShape]) -> HRGN {
         unsafe {
             let all = CreateRectRgn(0, 0, 0, 0);
             for s in shapes {
                 let (l, t, r, b) = s.bounds();
-                let (l, t) = (l.floor() as i32 - 1, t.floor() as i32 - 1);
-                let (r, b) = (r.ceil() as i32 + 1, b.ceil() as i32 + 1);
-                // Skewed (dragged) shapes take their whole box: it's brief.
-                let radius = match s.kind {
+                let (l, t) = (l.floor() as i32, t.floor() as i32);
+                let (r, b) = (r.ceil() as i32, b.ceil() as i32);
+                if r <= l || b <= t {
+                    continue;
+                }
+                let part = match s.kind {
                     ShapeKind::Rect if s.axis_aligned() => {
                         let scale = s.transform[0].min(s.transform[3]);
-                        (s.radius_top.min(s.radius_bottom) * scale).round() as i32
+                        let rt = (s.radius_top * scale).round() as i32;
+                        let rb = (s.radius_bottom * scale).round() as i32;
+                        if rt > 0 && rb > 0 {
+                            let rad = rt.min(rb);
+                            CreateRoundRectRgn(l, t, r + 1, b + 1, rad * 2, rad * 2)
+                        } else if rt == 0 && rb > 0 {
+                            // Notch style: flat top edge, rounded bottom corners.
+                            let rounded =
+                                CreateRoundRectRgn(l, t - rb, r + 1, b + 1, rb * 2, rb * 2);
+                            let clip = CreateRectRgn(l, t, r, b);
+                            let out = CreateRectRgn(0, 0, 0, 0);
+                            CombineRgn(Some(out), Some(rounded), Some(clip), RGN_AND);
+                            let _ = DeleteObject(rounded.into());
+                            let _ = DeleteObject(clip.into());
+                            out
+                        } else {
+                            CreateRectRgn(l, t, r, b)
+                        }
                     }
-                    _ => 0,
-                };
-                let part = if radius > 0 {
-                    CreateRoundRectRgn(l, t, r + 1, b + 1, radius * 2, radius * 2)
-                } else {
-                    CreateRectRgn(l, t, r, b)
+                    ShapeKind::EarLeft => {
+                        let rad = (r - l).min(b - t);
+                        let rect = CreateRectRgn(l, t, r, b);
+                        if rad > 0 {
+                            let cutout = CreateEllipticRgn(l - rad, b - rad, l + rad, b + rad);
+                            let out = CreateRectRgn(0, 0, 0, 0);
+                            CombineRgn(Some(out), Some(rect), Some(cutout), RGN_DIFF);
+                            let _ = DeleteObject(rect.into());
+                            let _ = DeleteObject(cutout.into());
+                            out
+                        } else {
+                            rect
+                        }
+                    }
+                    ShapeKind::EarRight => {
+                        let rad = (r - l).min(b - t);
+                        let rect = CreateRectRgn(l, t, r, b);
+                        if rad > 0 {
+                            let cutout = CreateEllipticRgn(r - rad, b - rad, r + rad, b + rad);
+                            let out = CreateRectRgn(0, 0, 0, 0);
+                            CombineRgn(Some(out), Some(rect), Some(cutout), RGN_DIFF);
+                            let _ = DeleteObject(rect.into());
+                            let _ = DeleteObject(cutout.into());
+                            out
+                        } else {
+                            rect
+                        }
+                    }
+                    _ => CreateRectRgn(l, t, r, b),
                 };
                 CombineRgn(Some(all), Some(all), Some(part), RGN_OR);
                 let _ = DeleteObject(part.into());
@@ -667,6 +716,7 @@ mod imp {
     }
 
     fn hide(glass: HWND) {
+        *LAST_CSS.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if LAST.lock().unwrap_or_else(|e| e.into_inner()).take().is_some() {
             unsafe {
                 let _ = ShowWindow(glass, SW_HIDE);
@@ -687,13 +737,14 @@ mod imp {
         else {
             return hide(glass);
         };
-        let shapes = to_physical(shapes, scale);
-        if !visible || shapes.is_empty() {
+        let physical = to_physical(shapes, scale);
+        if !visible || physical.is_empty() {
             return hide(glass);
         }
+        *LAST_CSS.lock().unwrap_or_else(|e| e.into_inner()) = Some(shapes.to_vec());
         let next = Frame {
             rect: (pos.x, pos.y, size.width as i32, size.height as i32),
-            shapes,
+            shapes: physical,
         };
 
         let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -731,6 +782,21 @@ mod imp {
             }
         }
         *last = Some(next);
+    }
+
+    /// Re-syncs the glass window's monitor rect and outline after `display::apply`
+    /// moves the island across monitors (including identical-size/DPI moves).
+    pub fn on_monitor_moved(app: &AppHandle) {
+        if glass().is_none() {
+            return;
+        }
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let shapes = LAST_CSS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if let Some(shapes) = shapes {
+                apply(&handle, &shapes);
+            }
+        });
     }
 
     /// Puts the glass back right under the island after the island was raised.

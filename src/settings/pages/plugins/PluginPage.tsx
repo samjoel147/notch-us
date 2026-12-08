@@ -1,4 +1,5 @@
 import { CheckIcon, XIcon } from "lucide-react";
+import { motion } from "motion/react";
 import { type ReactNode, useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
 import { PluginIcon } from "../../../components/plugins/Segments";
@@ -150,20 +151,30 @@ function PluginDetails({ plugin, values }: { plugin: PluginInfo; values: Record<
 				</Card>
 			)}
 
-			{manifest && !!manifest.settings.length && (
-				<Card>
-					{manifest.settings.map((def) => (
-						<PluginSettingRow key={def.key} pluginId={plugin.id} def={def} values={values} />
-					))}
-				</Card>
-			)}
+			{manifest && (!!manifest.settings.length || !!manifest.shortcuts.length) && (
+				<motion.div
+					className="flex flex-col gap-3.5"
+					initial={false}
+					animate={{ opacity: enabled ? 1 : 0.4 }}
+					style={{ pointerEvents: enabled ? "auto" : "none" }}
+					inert={!enabled}
+				>
+					{!!manifest.settings.length && (
+						<Card>
+							{manifest.settings.map((def) => (
+								<PluginSettingRow key={def.key} pluginId={plugin.id} def={def} values={values} />
+							))}
+						</Card>
+					)}
 
-			{manifest && !!manifest.shortcuts.length && (
-				<Card>
-					{manifest.shortcuts.map((s) => (
-						<ShortcutRow key={s.id} id={pluginShortcutId(plugin.id, s.id)} values={values} label={tr(s.label)} />
-					))}
-				</Card>
+					{!!manifest.shortcuts.length && (
+						<Card>
+							{manifest.shortcuts.map((s) => (
+								<ShortcutRow key={s.id} id={pluginShortcutId(plugin.id, s.id)} values={values} label={tr(s.label)} />
+							))}
+						</Card>
+					)}
+				</motion.div>
 			)}
 
 			<div className="flex items-center justify-end gap-3">

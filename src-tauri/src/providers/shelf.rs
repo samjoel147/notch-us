@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -99,8 +99,37 @@ struct State {
 struct Ctx {
     hub: Arc<Hub>,
     file: PathBuf,
+    stash_dir: PathBuf,
     paths: Mutex<Vec<String>>,
     thumbs: Mutex<HashMap<String, Option<String>>>,
+}
+
+fn is_in_stash(stash_dir: &Path, path_str: &str) -> bool {
+    let p = Path::new(path_str);
+    p.parent().is_some_and(|parent| parent == stash_dir)
+}
+
+fn remove_stash_files(stash_dir: &Path, removed: &[String], kept: &[String]) {
+    for p in removed {
+        if !kept.iter().any(|k| k == p) && is_in_stash(stash_dir, p) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+fn cleanup_orphaned_stash(stash_dir: &Path, active_paths: &[String]) {
+    let Ok(entries) = std::fs::read_dir(stash_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            let s = path.to_string_lossy();
+            if !active_paths.iter().any(|p| p.eq_ignore_ascii_case(&s)) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
 }
 
 impl Ctx {
@@ -108,9 +137,12 @@ impl Ctx {
     fn commit(&self) {
         let paths: Vec<String> = {
             let mut paths = self.paths.lock().unwrap();
+            let before = paths.clone();
             paths.retain(|p| Path::new(p).exists());
             paths.truncate(MAX_ITEMS);
-            paths.clone()
+            let after = paths.clone();
+            remove_stash_files(&self.stash_dir, &before, &after);
+            after
         };
         if let Some(dir) = self.file.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -228,19 +260,22 @@ impl Provider for ShelfProvider {
     }
 
     fn start(self: Arc<Self>, hub: Arc<Hub>) {
-        let file = hub
+        let app_dir = hub
             .app()
             .path()
             .app_data_dir()
-            .unwrap_or_else(|_| std::env::temp_dir())
-            .join("shelf.json");
+            .unwrap_or_else(|_| std::env::temp_dir());
+        let file = app_dir.join("shelf.json");
+        let stash_dir = app_dir.join("shelf_stash");
         let paths = std::fs::read_to_string(&file)
             .ok()
             .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
             .unwrap_or_default();
+        cleanup_orphaned_stash(&stash_dir, &paths);
         let ctx = Arc::new(Ctx {
             hub,
             file,
+            stash_dir,
             paths: Mutex::new(paths),
             thumbs: Mutex::default(),
         });
@@ -279,10 +314,17 @@ impl Provider for ShelfProvider {
                 }
             }
             "remove" => {
-                let path = payload.as_str().unwrap_or_default();
-                ctx.paths.lock().unwrap().retain(|p| p != path);
+                let path = payload.as_str().unwrap_or_default().to_string();
+                let mut paths = ctx.paths.lock().unwrap();
+                let before = paths.clone();
+                paths.retain(|p| p != &path);
+                remove_stash_files(&ctx.stash_dir, &before, &paths);
             }
-            "clear" => ctx.paths.lock().unwrap().clear(),
+            "clear" => {
+                let mut paths = ctx.paths.lock().unwrap();
+                let removed = std::mem::take(&mut *paths);
+                remove_stash_files(&ctx.stash_dir, &removed, &[]);
+            }
             "open" => {
                 if let Some(path) = known(&ctx, &payload) {
                     let target = Path::new(&path)
@@ -302,9 +344,12 @@ impl Provider for ShelfProvider {
                 #[cfg(windows)]
                 {
                     use std::os::windows::process::CommandExt;
-                    let _ = std::process::Command::new("explorer")
-                        .raw_arg(format!("/select,\"{}\"", path))
-                        .spawn();
+                    let safe = path.replace('"', "");
+                    if !safe.is_empty() && Path::new(&safe).exists() {
+                        let _ = std::process::Command::new("explorer")
+                            .raw_arg(format!("/select,\"{safe}\""))
+                            .spawn();
+                    }
                 }
                 return Ok(Value::Null);
             }
@@ -329,7 +374,33 @@ impl Provider for ShelfProvider {
             // Drag an item out to any app (Explorer, WhatsApp, an e-mail…).
             "drag" => {
                 let path = known(&ctx, &payload).ok_or("not on the shelf")?;
-                start_drag(ctx.hub.app(), vec![PathBuf::from(path)]);
+                let ctx_clone = ctx.clone();
+                let dragged_path = path.clone();
+                start_drag_with_callback(
+                    ctx.hub.app(),
+                    vec![PathBuf::from(path)],
+                    Some(Arc::new(move |dropped| {
+                        if !dropped {
+                            return;
+                        }
+                        let auto_clear = ctx_clone
+                            .hub
+                            .app()
+                            .try_state::<crate::settings::Settings>()
+                            .and_then(|s| s.get("shelf.autoClear"))
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if auto_clear {
+                            {
+                                let mut paths = ctx_clone.paths.lock().unwrap();
+                                let before = paths.clone();
+                                paths.retain(|p| p != &dragged_path);
+                                remove_stash_files(&ctx_clone.stash_dir, &before, &paths);
+                            }
+                            ctx_clone.commit();
+                        }
+                    })),
+                );
                 return Ok(Value::Null);
             }
             _ => return Err(format!("{ID}: unknown action '{action}'")),
@@ -350,9 +421,42 @@ fn known(ctx: &Ctx, payload: &Value) -> Option<String> {
         .cloned()
 }
 
+fn fallback_drag_png() -> Vec<u8> {
+    static PNG: OnceLock<Vec<u8>> = OnceLock::new();
+    PNG.get_or_init(|| {
+        const SIZE: u32 = 32;
+        let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+        for y in 0..SIZE {
+            for x in 0..SIZE {
+                let border = x < 2 || y < 2 || x >= SIZE - 2 || y >= SIZE - 2;
+                if border {
+                    rgba.extend_from_slice(&[100, 210, 255, 210]);
+                } else {
+                    rgba.extend_from_slice(&[24, 34, 48, 185]);
+                }
+            }
+        }
+        crate::providers::clipboard::image::encode_png(&crate::providers::clipboard::image::Picture {
+            width: SIZE,
+            height: SIZE,
+            rgba,
+        })
+        .unwrap_or_default()
+    })
+    .clone()
+}
+
 /// OLE drag & drop has to run on the UI thread, while the mouse button is down.
 /// Also used by the clipboard history.
 pub(crate) fn start_drag(app: &tauri::AppHandle, paths: Vec<PathBuf>) {
+    start_drag_with_callback(app, paths, None);
+}
+
+fn start_drag_with_callback(
+    app: &tauri::AppHandle,
+    paths: Vec<PathBuf>,
+    on_done: Option<Arc<dyn Fn(bool) + Send + Sync>>,
+) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(win) = handle.get_webview_window(crate::window::ISLAND_LABEL) else {
@@ -360,14 +464,18 @@ pub(crate) fn start_drag(app: &tauri::AppHandle, paths: Vec<PathBuf>) {
         };
         let image = match paths.as_slice() {
             [one] if image_media_type(one).is_some() => drag::Image::File(one.clone()),
-            _ => drag::Image::Raw(vec![]),
+            _ => drag::Image::Raw(fallback_drag_png()),
         };
         let result = crate::file_drop::outgoing(|| {
             drag::start_drag(
                 &win,
                 drag::DragItem::Files(paths),
                 image,
-                |_, _| {},
+                move |res, _| {
+                    if let Some(ref cb) = on_done {
+                        cb(matches!(res, drag::DragResult::Dropped));
+                    }
+                },
                 drag::Options::default(),
             )
         });

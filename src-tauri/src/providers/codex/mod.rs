@@ -13,7 +13,8 @@
 mod rollout;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -87,6 +88,13 @@ pub fn codex_home() -> PathBuf {
     home.join(".codex")
 }
 
+static ENABLED: AtomicBool = AtomicBool::new(true);
+static HUB: OnceLock<Arc<Hub>> = OnceLock::new();
+
+pub fn is_enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
 pub struct CodexProvider;
 
 impl Provider for CodexProvider {
@@ -94,7 +102,23 @@ impl Provider for CodexProvider {
         ID
     }
 
+    fn set_enabled(&self, enabled: bool) {
+        let prev = ENABLED.swap(enabled, Ordering::Relaxed);
+        if !enabled && let Some(hub) = HUB.get() {
+            hub.publish(ID, CodexState::default());
+        } else if enabled && !prev && let Some(hub) = HUB.get() {
+            hub.publish(
+                ID,
+                CodexState {
+                    available: codex_home().is_dir(),
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     fn start(self: Arc<Self>, hub: Arc<Hub>) {
+        let _ = HUB.set(hub.clone());
         std::thread::spawn(move || rollout::scan_loop(hub));
     }
 

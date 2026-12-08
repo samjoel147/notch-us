@@ -32,7 +32,7 @@ use crate::settings::Settings;
 
 pub const ID: &str = "clipboard";
 const ENABLED_KEY: &str = "module.clipboard.enabled";
-const MAX_ITEMS: usize = 20;
+const DEFAULT_HISTORY_LIMIT: usize = 50;
 const MAX_PICTURES: usize = 8;
 const PREVIEW_CHARS: usize = 300;
 const THUMB_SIDE: u32 = 240;
@@ -135,6 +135,16 @@ impl Ctx {
         had_unpinned
     }
 
+    /// Forgets all items including pinned ones. True if any item was removed.
+    fn clear_all(&self) -> bool {
+        let mut entries = self.entries.lock().unwrap();
+        let had_any = !entries.is_empty();
+        for e in entries.drain(..) {
+            delete_file(e);
+        }
+        had_any
+    }
+
     fn toggle_pin(&self, id: u64) {
         let mut entries = self.entries.lock().unwrap();
         if let Some(entry) = entries.iter_mut().find(|e| e.view.id == id) {
@@ -176,14 +186,12 @@ impl Ctx {
         entry.view.copied_at = now_ms();
         entry.view.quiet = quiet;
 
-        let max_items = self
-            .hub
-            .app()
-            .try_state::<Settings>()
-            .and_then(|s| s.get("clipboard.historyLimit"))
-            .and_then(|v| v.as_u64())
-            .map(|n| (n as usize).clamp(5, 200))
-            .unwrap_or(MAX_ITEMS);
+        let max_items = clamp_history_limit(
+            self.hub
+                .app()
+                .try_state::<Settings>()
+                .and_then(|s| s.get("clipboard.historyLimit")),
+        );
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.insert(0, entry);
         let mut pictures = 0;
@@ -392,6 +400,16 @@ fn delete_file(entry: Entry) {
     }
 }
 
+fn clamp_history_limit(val: Option<Value>) -> usize {
+    val.and_then(|v| v.as_u64())
+        .map(|n| (n as usize).clamp(5, 200))
+        .unwrap_or(DEFAULT_HISTORY_LIMIT)
+}
+
+fn should_clear_on_quit(val: Option<Value>) -> bool {
+    val.and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
 /// One line: whitespace runs collapsed, at most `PREVIEW_CHARS` characters.
 fn preview(text: &str) -> String {
     let mut out = String::new();
@@ -469,7 +487,7 @@ fn watch(ctx: Arc<Ctx>) {
     loop {
         std::thread::sleep(POLL);
         if !ctx.enabled() {
-            if ctx.clear() {
+            if ctx.clear_all() {
                 ctx.publish();
             }
             seen = None;
@@ -536,6 +554,24 @@ impl Provider for ClipboardProvider {
         std::thread::spawn(move || watch(ctx));
     }
 
+    fn on_exit(&self) {
+        let Some(ctx) = self.ctx.lock().unwrap().clone() else {
+            return;
+        };
+        let clear_on_quit = should_clear_on_quit(
+            ctx.hub
+                .app()
+                .try_state::<Settings>()
+                .and_then(|s| s.get("clipboard.clearOnQuit")),
+        );
+        if clear_on_quit {
+            if ctx.clear_all() {
+                ctx.publish();
+            }
+            let _ = std::fs::remove_dir_all(&ctx.dir);
+        }
+    }
+
     fn action(&self, action: &str, payload: Value) -> Result<Value, String> {
         let ctx = self
             .ctx
@@ -550,6 +586,13 @@ impl Provider for ClipboardProvider {
         };
         match action {
             "copy" => ctx.copy(id()?)?,
+            "writeText" => {
+                let text = payload
+                    .as_str()
+                    .or_else(|| payload["text"].as_str())
+                    .ok_or("missing text")?;
+                write_text(ctx.hub.app(), text)?;
+            }
             "remove" => ctx.remove(id()?),
             "clear" => {
                 ctx.clear();
@@ -602,5 +645,17 @@ mod tests {
             pinned: false,
         };
         assert!(!view.pinned);
+    }
+
+    #[test]
+    fn clear_on_quit_and_history_limit_helpers() {
+        assert!(!should_clear_on_quit(None));
+        assert!(!should_clear_on_quit(Some(serde_json::json!(false))));
+        assert!(should_clear_on_quit(Some(serde_json::json!(true))));
+
+        assert_eq!(clamp_history_limit(None), 50);
+        assert_eq!(clamp_history_limit(Some(serde_json::json!(1))), 5);
+        assert_eq!(clamp_history_limit(Some(serde_json::json!(50))), 50);
+        assert_eq!(clamp_history_limit(Some(serde_json::json!(999))), 200);
     }
 }

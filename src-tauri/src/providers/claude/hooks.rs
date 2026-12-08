@@ -6,14 +6,19 @@
 //! to answer.
 
 use std::io::Read;
+use std::time::Duration;
 
 use serde_json::Value;
+use tauri::Manager;
 use tiny_http::{Header, Method, Response, Server};
 
 use super::activity::{self, Activity};
 use super::{
     Ctx, HOOK_PORT, Source, Status, now_ms, permissions, sounds, statusline, transcripts, usage,
 };
+use crate::i18n;
+use crate::providers::activities::{self, Activity as PopActivity, GREEN, RED};
+use crate::settings::Settings;
 
 pub const HOOK_PATH: &str = "/claude/hook";
 pub const STATUSLINE_PATH: &str = "/claude/statusline";
@@ -45,8 +50,11 @@ pub fn serve(ctx: Ctx) {
         if *req.method() == Method::Post {
             match req.url() {
                 HOOK_PATH => {
-                    handle_hook(&ctx, &payload);
-                    if payload["hook_event_name"] == "PermissionRequest" {
+                    let will_hold = payload["hook_event_name"] == "PermissionRequest"
+                        && ctx.is_enabled()
+                        && permissions::will_hold(&ctx, &payload);
+                    handle_hook_inner(&ctx, &payload, will_hold);
+                    if payload["hook_event_name"] == "PermissionRequest" && ctx.is_enabled() {
                         // Held: answered later, from the island or on release.
                         match permissions::hold(&ctx, &payload, req) {
                             None => continue,
@@ -56,7 +64,7 @@ pub fn serve(ctx: Ctx) {
                         permissions::on_event(&ctx, &payload);
                     }
                 }
-                STATUSLINE_PATH => statusline::handle(&ctx, &payload),
+                STATUSLINE_PATH if ctx.is_enabled() => statusline::handle(&ctx, &payload),
                 _ => {}
             }
         }
@@ -65,6 +73,13 @@ pub fn serve(ctx: Ctx) {
 }
 
 pub fn handle_hook(ctx: &Ctx, v: &Value) {
+    handle_hook_inner(ctx, v, false);
+}
+
+fn handle_hook_inner(ctx: &Ctx, v: &Value, defer_publish: bool) {
+    if !ctx.is_enabled() {
+        return;
+    }
     let str_of = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
     let session_id = str_of("session_id");
     if session_id.is_empty() {
@@ -87,6 +102,7 @@ pub fn handle_hook(ctx: &Ctx, v: &Value) {
         .map(|text| preview(&text));
 
     let mut alert = None;
+    let mut completion: Option<(String, Option<String>, bool)> = None;
     {
         let mut store = ctx.store.lock().unwrap();
         if event == "SessionEnd" {
@@ -153,14 +169,55 @@ pub fn handle_hook(ctx: &Ctx, v: &Value) {
                     } else {
                         "failed"
                     }));
+                    completion = Some((
+                        s.project.clone(),
+                        s.summary.clone(),
+                        event == "StopFailure",
+                    ));
                 }
                 _ => {}
             }
         }
     }
-    ctx.publish();
+    if !defer_publish {
+        ctx.publish();
+    }
     if let Some(alert) = alert {
         sounds::play(ctx.hub.app(), alert, false);
+    }
+    if let Some((project, summary, failed)) = completion {
+        let app = ctx.hub.app();
+        let enabled = app
+            .try_state::<Settings>()
+            .and_then(|s| s.get("agents.completionAlert"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if enabled && let Some(activities) = activities::handle() {
+            let status_label = i18n::t(
+                app,
+                if failed {
+                    "activity.failed"
+                } else {
+                    "agents.status.done"
+                },
+            );
+            let mut pop = PopActivity::alert(
+                format!("claude.done.{session_id}"),
+                "claude",
+                Duration::from_secs(5),
+            );
+            pop.caption = Some("Claude Code".into());
+            pop.title = if project.is_empty() {
+                status_label
+            } else {
+                format!("{project} · {status_label}")
+            };
+            pop.subtitle = summary;
+            pop.icon = Some("claude".into());
+            pop.color = Some(if failed { RED } else { GREEN }.into());
+            pop.priority = 70;
+            activities.upsert(pop);
+        }
     }
 
     // A session starting or a turn ending is when the plan usage moves.

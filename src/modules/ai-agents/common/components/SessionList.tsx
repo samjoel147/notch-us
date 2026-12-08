@@ -2,6 +2,8 @@ import { ZapIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "../../../../core/cn";
 import { useT } from "../../../../core/i18n";
+import { useSetting } from "../../../../core/settings";
+import { agentSettings } from "../../settings";
 import { formatAgo, formatElapsed } from "../format";
 import type { AgentSessionRef } from "../types";
 import { StatusDot, StatusGlyph } from "./StatusGlyph";
@@ -13,6 +15,7 @@ import { StatusDot, StatusGlyph } from "./StatusGlyph";
  */
 export function SessionList({ items, now, showAgent }: { items: AgentSessionRef[]; now: number; showAgent: boolean }) {
 	const t = useT();
+	const pulse = useSetting(agentSettings.pulseAnimation);
 	if (!items.length) {
 		return <div className="py-1.5 text-[12.5px] text-text-faint">{t("agents.noSessions")}</div>;
 	}
@@ -46,9 +49,9 @@ export function SessionList({ items, now, showAgent }: { items: AgentSessionRef[
 							transition={{ type: "spring", stiffness: 400, damping: 32 }}
 						>
 							{showAgent ? (
-								<StatusGlyph agent={agent} status={session.status} size={14} />
+								<StatusGlyph agent={agent} status={session.status} size={14} pulse={pulse} />
 							) : (
-								<StatusDot status={session.status} color={agent.color} />
+								<StatusDot status={session.status} color={agent.color} pulse={pulse} />
 							)}
 							<span className="font-[650] whitespace-nowrap">{session.title || agent.name}</span>
 							<span
@@ -69,7 +72,7 @@ export function SessionList({ items, now, showAgent }: { items: AgentSessionRef[
 							<span
 								className={cn(
 									"min-w-14 text-right text-[12px] font-semibold tabular-nums inline-flex items-center justify-end gap-1",
-									running ? "text-accent font-bold animate-pulse" : "text-text-dim",
+									running ? cn("text-accent font-bold", pulse && "animate-pulse") : "text-text-dim",
 								)}
 							>
 								{running && <ZapIcon size={11} className="shrink-0 fill-current" />}

@@ -27,11 +27,15 @@ pub struct RepoIssues {
 }
 
 /// Error codes are worded by the frontend (`github.error.*`).
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     /// Missing or private without access (GitHub answers 404 / 422).
     NotFound,
+    /// Global token/auth rejection (HTTP 401).
     Unauthorized,
+    /// Per-repository 403 (e.g. SAML SSO / fine-grained PAT scope) — does not
+    /// invalidate the token for other repositories.
+    Forbidden,
     /// Rate limited until this unix time in ms.
     RateLimited(u64),
     Network,
@@ -42,11 +46,39 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Error::NotFound => "notFound",
-            Error::Unauthorized => "unauthorized",
+            Error::Unauthorized | Error::Forbidden => "unauthorized",
             Error::RateLimited(_) => "rateLimited",
             Error::Network => "network",
             Error::Http => "http",
         }
+    }
+}
+
+fn classify_error_status(
+    status: u16,
+    retry_after_secs: Option<u64>,
+    ratelimit_remaining: Option<u64>,
+    ratelimit_reset_secs: Option<u64>,
+    now: u64,
+) -> Option<Error> {
+    match status {
+        200 => None,
+        401 => Some(Error::Unauthorized),
+        404 | 422 => Some(Error::NotFound),
+        403 | 429 => {
+            let retry = retry_after_secs.map(|secs| now + secs * 1000);
+            let exhausted = ratelimit_remaining == Some(0);
+            let reset = ratelimit_reset_secs
+                .filter(|_| exhausted)
+                .map(|secs| secs * 1000);
+            if status == 429 || retry.is_some() || exhausted {
+                let until = retry.or(reset).unwrap_or(now + 60_000);
+                Some(Error::RateLimited(until))
+            } else {
+                Some(Error::Forbidden)
+            }
+        }
+        _ => Some(Error::Http),
     }
 }
 
@@ -79,23 +111,14 @@ fn get(path: &str, query: &[(&str, &str)], token: Option<&str>) -> Result<Value,
             .and_then(|h| h.to_str().ok())
             .and_then(|s| s.trim().parse::<u64>().ok())
     };
-    match status {
-        200 => {}
-        401 => return Err(Error::Unauthorized),
-        404 | 422 => return Err(Error::NotFound),
-        403 | 429 => {
-            let retry = header("retry-after").map(|secs| now_ms() + secs * 1000);
-            let exhausted = header("x-ratelimit-remaining") == Some(0);
-            let reset = header("x-ratelimit-reset")
-                .filter(|_| exhausted)
-                .map(|secs| secs * 1000);
-            if status == 429 || retry.is_some() || exhausted {
-                let until = retry.or(reset).unwrap_or_else(|| now_ms() + 60_000);
-                return Err(Error::RateLimited(until));
-            }
-            return Err(Error::Unauthorized);
-        }
-        _ => return Err(Error::Http),
+    if let Some(err) = classify_error_status(
+        status,
+        header("retry-after"),
+        header("x-ratelimit-remaining"),
+        header("x-ratelimit-reset"),
+        now_ms(),
+    ) {
+        return Err(err);
     }
     let body = res
         .body_mut()
@@ -134,4 +157,29 @@ pub fn repo_issues(repo: &str, token: Option<&str>) -> Result<RepoIssues, Error>
 pub fn login(token: &str) -> Result<String, Error> {
     let v = get("/user", &[], Some(token))?;
     Ok(v["login"].as_str().unwrap_or_default().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separates_per_repo_403_from_global_401() {
+        assert_eq!(
+            classify_error_status(401, None, Some(59), None, 1000),
+            Some(Error::Unauthorized)
+        );
+        assert_eq!(
+            classify_error_status(403, None, Some(29), None, 1000),
+            Some(Error::Forbidden)
+        );
+        assert_eq!(
+            classify_error_status(403, None, Some(0), Some(2), 1000),
+            Some(Error::RateLimited(2000))
+        );
+        assert_eq!(
+            classify_error_status(429, Some(30), None, None, 1000),
+            Some(Error::RateLimited(31_000))
+        );
+    }
 }

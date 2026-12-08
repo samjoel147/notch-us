@@ -109,6 +109,13 @@
     unpin: "Unpin",
   },
 
+  // Island module launcher
+  launcher: {
+    collapse: "Collapse Island",
+    searchPlaceholder: "Jump to module or action… ( / or Ctrl+K )",
+    empty: "No matching modules or actions",
+  },
+
   // Settings' Behavior page: how the island opens and closes
   behavior: {
     title: "Behavior",
@@ -163,6 +170,55 @@
   music: {
     title: "Music",
     nothingPlaying: "Nothing playing",
+    ambientScene: {
+      label: "Ambient Scene",
+      desc: "Atmospheric background visualizer style behind the player.",
+    },
+    scenes: {
+      aurora: "Aurora",
+      nebula: "Nebula",
+      ocean: "Ocean",
+      pulse: "Pulse",
+      minimal: "Minimal",
+    },
+    materials: {
+      liquid: "Liquid Glass",
+      frosted: "Frosted Glass",
+      crystal: "Crystal Glass",
+      smoked: "Smoked Glass",
+      adaptive: "Adaptive Glass",
+    },
+    materialDescs: {
+      liquid: "Fluid VisionOS optical appearance with dynamic refraction sheen and dynamic reflections.",
+      frosted: "Milky translucent surface with soft light diffusion and frosted edge highlights.",
+      crystal: "High transparency with razor-sharp reflective borders and layered optical clarity.",
+      smoked: "Dark translucent surface with elegant rim lighting and maximum contrast for typography.",
+      adaptive: "Dynamically adapts opacity, blur, and chromatic refraction to active artwork and theme.",
+    },
+    controls: {
+      play: "Play",
+      pause: "Pause",
+    },
+    themes: {
+      auto: "Auto (Match Artwork)",
+      dark: "Normal Dark",
+      light: "Normal Light",
+      glassDark: "Liquid Glass Dark",
+      glassLight: "Liquid Glass Light",
+      cyberpunk: "Cyberpunk",
+      midnight: "Midnight Sapphire",
+      sunset: "Sunset Solar",
+      aurora: "Emerald Aurora",
+    },
+    compact: {
+      title: "Music",
+      ready: "Ready",
+    },
+    lyrics: {
+      toggle: "Toggle lyrics",
+      unavailable: "Lyrics unavailable",
+      plain: "Plain lyrics",
+    },
     material: {
       label: "Glass Material",
       desc: "VisionOS-inspired physical optical materials independently applied across all themes.",
@@ -293,6 +349,12 @@
     },
     glasses: "{count} of {total} glasses",
     logGlass: "+1 Glass",
+    goalMet: "Goal Met!",
+    glassesUnit: "glasses",
+    mlUnit: "ml",
+    presetsLabel: "Quick log",
+    loggedMl: "{ml} ml",
+    idleHeadline: "Ready to hydrate",
   },
 
   // Pomodoro & Focus Assist module
@@ -555,7 +617,7 @@
     notRunning: "Open Antigravity and sign in to see its plan quota.",
     launch: "Open Antigravity",
     serviceUnavailable: "Antigravity is starting or its quota couldn't be read. Retrying automatically.",
-    metricsUnavailable: "Antigravity shares its quota, but no token or session statistics.",
+    metricsUnavailable: "Quota and today's session or token metrics are shown when available from the running Antigravity session.",
     window: {
       fiveHour: "5h",
       weekly: "Weekly",
@@ -602,6 +664,8 @@
     preview: {
       label: "Interactive preview",
       desc: "Live rendering of current theme, rim gradient, and visual material.",
+      active: "Active",
+      inactive: "Dynamic Island",
     },
     theme: {
       label: "Theme",
@@ -729,6 +793,7 @@
       label: "Audio Output Device",
       desc: "Default playback device for island notifications and audio.",
       systemDefault: "System Default",
+      active: "Active",
     },
   },
 
@@ -832,6 +897,29 @@
       mute: "Mute",
       unmute: "Unmute",
       dnd: "Do Not Disturb",
+      deviceTitle: "Audio Output Device",
+      outputSinks: "Audio Output Sinks",
+      noDevices: "No devices detected",
+      dndOn: "DND On",
+      dndOff: "DND",
+      dndTitleOn: "Do Not Disturb is On",
+      dndTitleOff: "Turn on Do Not Disturb",
+    },
+    reply: {
+      title: "Reply to {sender}",
+      placeholder: "Reply to {sender}…",
+      sendHint: "Press Enter to send · Esc to cancel",
+      fastSend: "Fast send",
+      cancel: "Cancel (Esc)",
+      dismiss: "Dismiss",
+      inChat: "in {chat}",
+      sentOpening: "Opening {app}…",
+      sentCopiedOpening: "Reply copied • Opening {app}…",
+      quickReplyActive: "Quick Reply active",
+      sectionTitle: "Messaging & Quick Reply",
+      resetDefaults: "Reset defaults",
+      removeReaction: "Remove reaction",
+      addPlaceholder: "Add custom reaction (e.g. 'On it!', 'Talk soon')...",
     },
     // {app}: the app that sent it
     open: "Open {app}",
@@ -911,6 +999,7 @@
   // Ask Claude module
   ask: {
     title: "Ask Claude",
+    ollamaTitle: "Ollama",
     hint: "Questions and quick help. Claude answers right here, with your Claude Code login.",
     // {keys}: e.g. Ctrl+Alt+Space
     hotkey: "{keys} opens it from anywhere.",
@@ -921,9 +1010,18 @@
     copy: "Copy answer",
     copied: "Copied",
     remove: "Remove",
+    retry: "Retry",
     screenshot: "Attach a screenshot of the window you were using",
     notFound: "Claude Code wasn't found on this computer. Install the Claude Code CLI or its VS Code extension and try again.",
+    ollamaNotFound: "Neither Claude Code nor Ollama was found on this computer. Install Claude Code or start Ollama and try again.",
     answered: "Claude answered",
+    ollamaAnswered: "Ollama answered",
+    prompts: {
+      summarize: "Summarize recent changes",
+      explain: "Explain this code snippet",
+      fix: "Find and fix syntax errors",
+      ideas: "Write a command to run tests",
+    },
     // {title}: window title
     screenOf: "Screen: {title}",
     wholeScreen: "Whole screen",
@@ -981,6 +1079,20 @@
       label: "Default Grid View",
       desc: "Display staged items in a grid rather than a list.",
     },
+    kinds: {
+      folder: "Folder",
+      webLink: "Web Link",
+      unnamed: "Unnamed file",
+      image: "{ext} Image",
+      video: "{ext} Video",
+      audio: "{ext} Audio",
+      doc: "{ext} Doc",
+      archive: "{ext} Archive",
+      source: "{ext} Source",
+      file: "{ext} File",
+    },
+    confirmClearPrompt: "Clear all items?",
+    confirmClearAction: "Confirm Clear",
   },
 
   // Clipboard module
@@ -1043,8 +1155,29 @@
     unpin: "Unpin",
     pinned: "Pinned",
     secretMasked: "Sensitive token ({type})",
+    secrets: {
+      anthropic: "Anthropic API Key",
+      openai: "OpenAI API Key",
+      github: "GitHub Token",
+      aws: "AWS Key",
+      jwt: "JWT Token",
+      slack: "Slack Token",
+      private_key: "Private Key",
+      bearer: "Bearer Token",
+      token: "API Secret",
+      generic: "Secret",
+    },
     showSecret: "Show secret",
     hideSecret: "Hide secret",
+    filters: {
+      all: "All",
+      text: "Text",
+      images: "Images",
+      files: "Files",
+      colors: "Colors",
+    },
+    pinBadge: "PIN",
+    copiedFormat: "Copied {format}!",
   },
 
   // Find on screen module (src-tauri/src/providers/find)
@@ -1102,6 +1235,10 @@
       label: "Hardware Polling Refresh Rate",
       desc: "Frequency in seconds of hardware metrics refresh.",
     },
+    cores: "{n} Cores",
+    engine: "Engine",
+    discreteCore: "Discrete Core",
+    live: "Live",
   },
 
   // Clock module
@@ -1200,13 +1337,45 @@
       title: "Volume",
       muted: "Muted",
     },
+    brightness: {
+      title: "Brightness",
+    },
     battery: {
       charging: "Charging",
       onBattery: "On battery",
+      pluggedIn: "Plugged in",
+      unplugged: "Unplugged",
+      powerSaverOn: "Power saver on",
+      powerSaverOff: "Power saver off",
       low: "Low battery",
       // {n}: percent
       lowDetail: "{n}% left. Plug in the charger.",
       left: "{n}% left.",
+    },
+    keyboard: {
+      capsOn: "Caps Lock on",
+      capsOff: "Caps Lock off",
+      numOn: "Num Lock on",
+      numOff: "Num Lock off",
+    },
+    wifi: {
+      connected: "Wi-Fi connected",
+      disconnected: "Wi-Fi disconnected",
+    },
+    airplane: {
+      on: "Airplane mode on",
+      off: "Airplane mode off",
+    },
+    privacy: {
+      micOn: "Microphone in use",
+      micOff: "Microphone muted",
+      camMic: "Cam + Mic",
+      micOnly: "Mic",
+      camOnly: "Camera",
+      mute: "Mute",
+      unmute: "Unmute",
+      micMuted: "Microphone input muted",
+      using: "Capturing applications",
     },
     bluetooth: {
       connected: "Connected",
@@ -1351,6 +1520,9 @@
       // {name}: the plugin's name
       from: "Added by the {name} plugin.",
       open: "Plugin settings",
+    },
+    errors: {
+      invalidManifest: "Invalid plugin manifest",
     },
   },
 }

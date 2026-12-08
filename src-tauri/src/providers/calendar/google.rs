@@ -261,7 +261,10 @@ impl Session {
             &format!("{API}/users/me/calendarList"),
             &[
                 ("minAccessRole", "freeBusyReader"),
-                ("fields", "items(id,summary,summaryOverride,backgroundColor,selected,primary,hidden,                 defaultReminders(method,minutes))"),
+                (
+                    "fields",
+                    "items(id,summary,summaryOverride,backgroundColor,selected,primary,hidden,defaultReminders(method,minutes))",
+                ),
             ],
         )
         .map_err(|_| Error::Invalid)?;
@@ -317,7 +320,7 @@ impl Session {
             .append_pair(
                 "fields",
                 "nextPageToken,items(id,status,summary,start,end,location,description,htmlLink,hangoutLink,\
-                 eventType,conferenceData/entryPoints(entryPointType,uri),attendees(self,responseStatus),                 reminders(useDefault,overrides(method,minutes)))",
+                 eventType,conferenceData/entryPoints(entryPointType,uri),attendees(self,responseStatus),reminders(useDefault,overrides(method,minutes)))",
             );
 
         let mut events = Vec::new();

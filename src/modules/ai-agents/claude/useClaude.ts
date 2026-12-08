@@ -6,6 +6,7 @@ import { agentSettings } from "../settings";
 
 /** Mirrors `ClaudeState` in `src-tauri/src/providers/claude/mod.rs`. */
 interface ClaudeState {
+	available?: boolean;
 	sessions: {
 		id: string;
 		project: string;
@@ -74,8 +75,15 @@ export function useClaude(): AgentSnapshot {
 
 	const { hooks, statusline, serverOk, permissions } = state.integration;
 	const installed = hooks && statusline;
+	const available =
+		state.available ??
+		(installed ||
+			state.sessions.length > 0 ||
+			state.tokensToday.messages > 0 ||
+			state.usage.daily.some((d) => d.tokens > 0) ||
+			state.limits != null);
 	return {
-		available: true,
+		available,
 		model: state.model,
 		tokensToday: state.tokensToday,
 		usage: state.usage,

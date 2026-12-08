@@ -138,7 +138,9 @@ fn apply(win: &WebviewWindow, monitor: &Monitor) -> tauri::Result<()> {
     // Position first: crossing to a monitor with another scale makes Windows
     // resize the window on its own, and the size below then fixes it up.
     win.set_position(position)?;
-    win.set_size(size)
+    win.set_size(size)?;
+    crate::glass::on_monitor_moved(win.app_handle());
+    Ok(())
 }
 
 /// Put the island on its monitor now (startup, tray "Recenter").

@@ -10,7 +10,10 @@
 	},
 	"shortcuts": { "increment": "Somar" },
 	"panel": {
+		"title": "Contador",
 		"add": "Somar {step}",
+		"add5": "+5",
+		"sub1": "-1",
 		"reset": "Zerar",
 		"hint": "Some de qualquer lugar com um atalho (Configurações → Atalhos)."
 	}

@@ -27,19 +27,55 @@ const VIDEO_KEY: &str = "music.video.label";
 /// 100ns ticks between 1601-01-01 and 1970-01-01.
 const EPOCH_DIFF_TICKS: i64 = 116_444_736_000_000_000;
 
-pub fn poll_loop(hub: Arc<Hub>, playing_flag: Arc<AtomicBool>, spotify: Arc<Spotify>) {
+const MAX_EMPTY_TITLE_GRACE: u8 = 3;
+
+enum ReadResult {
+    Active(Box<MusicState>, Session),
+    TransientEmpty,
+    Empty,
+}
+
+pub fn poll_loop(
+    hub: Arc<Hub>,
+    playing_flag: Arc<AtomicBool>,
+    spotify: Arc<Spotify>,
+    enabled: Arc<AtomicBool>,
+) {
     let mut manager: Option<SessionManager> = None;
     let mut track_key = String::new();
     let mut thumbnail: Option<String> = None;
-    let mut thumb_attempts = 0u8;
+    let mut thumb_attempts = 0u32;
+    let mut last_active: Option<MusicState> = None;
+    let mut empty_title_grace = 0u8;
     let youtube = super::youtube::Resolver::default();
 
     loop {
+        if !enabled.load(Ordering::Relaxed) {
+            track_key.clear();
+            thumbnail = None;
+            thumb_attempts = 0;
+            last_active = None;
+            empty_title_grace = 0;
+            spotify.set_wanted(false);
+            playing_flag.store(false, Ordering::Relaxed);
+            // Keep lightweight system volume & audio devices updated for SoundPage & SoundControlDeck.
+            let state = MusicState {
+                volume: super::volume::system(),
+                devices: super::volume::active_devices(),
+                ..Default::default()
+            };
+            hub.publish(ID, &state);
+            std::thread::sleep(Duration::from_millis(1000));
+            continue;
+        }
+
         if manager.is_none() {
             manager = SessionManager::RequestAsync().and_then(|op| op.join()).ok();
         }
         let state = match manager.as_ref().map(read_state) {
-            Some(Ok(Some((mut state, session)))) => {
+            Some(Ok(ReadResult::Active(boxed_state, session))) => {
+                let mut state = *boxed_state;
+                empty_title_grace = 0;
                 let key = format!(
                     "{}|{}|{}|{}",
                     state.app_id, state.title, state.artist, state.album
@@ -49,11 +85,11 @@ pub fn poll_loop(hub: Arc<Hub>, playing_flag: Arc<AtomicBool>, spotify: Arc<Spot
                     thumbnail = None;
                     thumb_attempts = 0;
                 }
-                // Players often publish artwork a moment after the metadata.
-                if thumbnail.is_none() && thumb_attempts < 6 {
-                    thumb_attempts += 1;
+                // Players often publish artwork after metadata; retry rapidly at first, then periodically.
+                if thumbnail.is_none() && (thumb_attempts < 6 || thumb_attempts.is_multiple_of(10)) {
                     thumbnail = read_thumbnail(&session).ok().flatten();
                 }
+                thumb_attempts = thumb_attempts.wrapping_add(1);
                 state.thumbnail = thumbnail.clone();
                 let video = hub
                     .app()
@@ -81,12 +117,25 @@ pub fn poll_loop(hub: Arc<Hub>, playing_flag: Arc<AtomicBool>, spotify: Arc<Spot
                     state.app_icon =
                         process::find_exe("spotify").and_then(|exe| process::app_icon(&exe));
                 }
+                last_active = Some(state.clone());
                 state
             }
-            Some(Ok(None)) => {
+            Some(Ok(ReadResult::TransientEmpty))
+                if empty_title_grace < MAX_EMPTY_TITLE_GRACE && last_active.is_some() =>
+            {
+                empty_title_grace += 1;
+                let mut state = last_active.clone().unwrap_or_default();
+                state.volume = super::volume::system();
+                state.apps = super::volume::all_apps();
+                state.devices = super::volume::active_devices();
+                state
+            }
+            Some(Ok(ReadResult::TransientEmpty)) | Some(Ok(ReadResult::Empty)) => {
                 track_key.clear();
                 thumbnail = None;
                 thumb_attempts = 0;
+                last_active = None;
+                empty_title_grace = 0;
                 spotify.set_wanted(false);
                 MusicState {
                     volume: super::volume::system(),
@@ -99,6 +148,8 @@ pub fn poll_loop(hub: Arc<Hub>, playing_flag: Arc<AtomicBool>, spotify: Arc<Spot
                 track_key.clear();
                 thumbnail = None;
                 thumb_attempts = 0;
+                last_active = None;
+                empty_title_grace = 0;
                 manager = None;
                 MusicState {
                     volume: super::volume::system(),
@@ -163,9 +214,9 @@ fn pick_session(manager: &SessionManager) -> Result<Option<Session>> {
     Ok(manager.GetCurrentSession().ok())
 }
 
-fn read_state(manager: &SessionManager) -> Result<Option<(MusicState, Session)>> {
+fn read_state(manager: &SessionManager) -> Result<ReadResult> {
     let Some(session) = pick_session(manager)? else {
-        return Ok(None);
+        return Ok(ReadResult::Empty);
     };
     let props = session.TryGetMediaPropertiesAsync()?.join()?;
     let info = session.GetPlaybackInfo()?;
@@ -174,7 +225,11 @@ fn read_state(manager: &SessionManager) -> Result<Option<(MusicState, Session)>>
 
     let title = props.Title()?.to_string();
     if title.is_empty() {
-        return Ok(None);
+        let status = info.PlaybackStatus()?;
+        if status == Status::Playing || status == Status::Paused {
+            return Ok(ReadResult::TransientEmpty);
+        }
+        return Ok(ReadResult::Empty);
     }
 
     let playing = info.PlaybackStatus()? == Status::Playing;
@@ -220,7 +275,7 @@ fn read_state(manager: &SessionManager) -> Result<Option<(MusicState, Session)>>
         apps: Vec::new(),
         devices: Vec::new(),
     };
-    Ok(Some((state, session)))
+    Ok(ReadResult::Active(Box::new(state), session))
 }
 
 fn read_thumbnail(session: &Session) -> Result<Option<String>> {

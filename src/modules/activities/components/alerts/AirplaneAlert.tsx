@@ -1,10 +1,18 @@
 import { PlaneIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "../../../../core/cn";
+import { useT } from "../../../../core/i18n";
 import type { Activity } from "../../types";
 
+function isAirplaneActive(a: Activity): boolean {
+	if (a.icon === "plane_off" || a.id.endsWith(".off")) return false;
+	if (a.icon === "plane" || a.id.endsWith(".on")) return true;
+	return !a.title?.toLowerCase().includes("off") && !a.subtitle?.toLowerCase().includes("off");
+}
+
 export function AirplaneAlertLeft({ activity: a }: { activity: Activity }) {
-	const isActive = !a.title?.toLowerCase().includes("off") && !a.subtitle?.toLowerCase().includes("off");
+	const t = useT();
+	const isActive = isAirplaneActive(a);
 
 	return (
 		<div className="flex items-center gap-2.5 min-w-0">
@@ -36,9 +44,8 @@ export function AirplaneAlertLeft({ activity: a }: { activity: Activity }) {
 			</div>
 
 			<div className="flex min-w-0 flex-col leading-tight">
-				<span className="truncate text-[12.5px] font-[650] text-text">{a.title || "Flight Mode"}</span>
-				<span className="text-[11px] font-medium text-text-dim">
-					{isActive ? "Wireless radios off" : "Radios restored"}
+				<span className="truncate text-[12.5px] font-[650] text-text">
+					{a.title || t(isActive ? "system.airplane.on" : "system.airplane.off")}
 				</span>
 			</div>
 		</div>
@@ -46,18 +53,18 @@ export function AirplaneAlertLeft({ activity: a }: { activity: Activity }) {
 }
 
 export function AirplaneAlertRight({ activity: a }: { activity: Activity }) {
-	const isActive = !a.title?.toLowerCase().includes("off") && !a.subtitle?.toLowerCase().includes("off");
+	const isActive = isAirplaneActive(a);
 
 	return (
 		<div className="flex items-center flex-none pl-2">
 			<span
 				className={cn(
-					"rounded-full px-2.5 py-0.5 text-[11px] font-bold tracking-tight border",
-					isActive ? "bg-[#FF9F0A]/15 border-[#FF9F0A]/35 text-[#FF9F0A]" : "bg-white/10 border-white/15 text-text-dim",
+					"size-2.5 rounded-full border",
+					isActive
+						? "bg-[#FF9F0A] border-[#FF9F0A]/60 shadow-[0_0_8px_rgba(255,159,10,0.6)]"
+						: "bg-white/15 border-white/25",
 				)}
-			>
-				{isActive ? "Active" : "Off"}
-			</span>
+			/>
 		</div>
 	);
 }

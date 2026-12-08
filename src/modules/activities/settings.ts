@@ -97,10 +97,12 @@ export const activitySettings = {
 /** Activity `source` → the fallback setting that shows it. */
 export const SOURCE_SETTING: Record<string, SettingDef> = {
 	volume: activitySettings.volume,
+	brightness: activitySettings.brightness,
 	battery: activitySettings.battery,
 	bluetooth: activitySettings.bluetooth,
 	privacy: activitySettings.privacy,
 	keyboard: activitySettings.capsLock,
 	network: activitySettings.wifi,
+	airplane: activitySettings.airplane,
 	resource: activitySettings.resource,
 };

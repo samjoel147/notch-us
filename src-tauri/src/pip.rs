@@ -69,10 +69,44 @@ pub fn close_pip(app: AppHandle) {
     }
 }
 
+fn clamp_to_area(
+    x: i32,
+    y: i32,
+    win_w: u32,
+    win_h: u32,
+    area: &tauri::PhysicalRect<i32, u32>,
+) -> PhysicalPosition<i32> {
+    let max_x = (area.position.x + area.size.width as i32 - win_w as i32).max(area.position.x);
+    let max_y = (area.position.y + area.size.height as i32 - win_h as i32).max(area.position.y);
+    PhysicalPosition::new(x.clamp(area.position.x, max_x), y.clamp(area.position.y, max_y))
+}
+
+fn monitor_for_saved_pos(
+    win: &tauri::WebviewWindow,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+) -> Option<tauri::Monitor> {
+    let monitors = win.available_monitors().unwrap_or_default();
+    let r = x + w as i32;
+    let b = y + h as i32;
+    monitors
+        .into_iter()
+        .find(|m| {
+            let a = m.work_area();
+            let ar = a.position.x + a.size.width as i32;
+            let ab = a.position.y + a.size.height as i32;
+            r > a.position.x && x < ar && b > a.position.y && y < ab
+        })
+        .or_else(|| win.primary_monitor().ok().flatten())
+}
+
 fn create(app: &AppHandle) -> tauri::Result<()> {
     let w = width(app);
+    let title = format!("Notch Us — {}", crate::i18n::t(app, "music.title"));
     let win = WebviewWindowBuilder::new(app, PIP_LABEL, WebviewUrl::App("index.html".into()))
-        .title("Island for Windows — Video")
+        .title(title)
         .inner_size(w, w * 9.0 / 16.0)
         .decorations(false)
         .always_on_top(true)
@@ -85,18 +119,48 @@ fn create(app: &AppHandle) -> tauri::Result<()> {
         .additional_browser_args(crate::memory::BROWSER_ARGS)
         .build()?;
 
-    let scale = win.scale_factor()?;
-    let size = win.outer_size()?;
     let position = match (setting(app, X_KEY), setting(app, Y_KEY)) {
-        (Some(x), Some(y)) => PhysicalPosition::new(x as i32, y as i32),
+        (Some(x), Some(y)) => {
+            let (sx, sy) = (x as i32, y as i32);
+            let approx_size = win.outer_size()?;
+            if let Some(target_mon) =
+                monitor_for_saved_pos(&win, sx, sy, approx_size.width, approx_size.height)
+            {
+                let area = target_mon.work_area();
+                // Move to the target monitor first so scale_factor reflects that monitor's DPI.
+                let pre = clamp_to_area(sx, sy, approx_size.width, approx_size.height, area);
+                let _ = win.set_position(pre);
+                let scale = win.scale_factor()?;
+                let phys = PhysicalSize::new(
+                    (w * scale).round() as u32,
+                    (w * 9.0 / 16.0 * scale).round() as u32,
+                );
+                let _ = win.set_size(phys);
+                let actual = win.outer_size().unwrap_or(phys);
+                clamp_to_area(sx, sy, actual.width, actual.height, area)
+            } else {
+                PhysicalPosition::new(100, 100)
+            }
+        }
         // Bottom-right corner of the primary screen's work area.
         _ => match win.primary_monitor()? {
             Some(m) => {
                 let area = m.work_area();
+                let _ = win.set_position(area.position);
+                let scale = win.scale_factor().unwrap_or_else(|_| m.scale_factor());
+                let phys = PhysicalSize::new(
+                    (w * scale).round() as u32,
+                    (w * 9.0 / 16.0 * scale).round() as u32,
+                );
+                let _ = win.set_size(phys);
+                let size = win.outer_size().unwrap_or(phys);
                 let margin = (MARGIN * scale) as i32;
-                PhysicalPosition::new(
+                clamp_to_area(
                     area.position.x + area.size.width as i32 - size.width as i32 - margin,
                     area.position.y + area.size.height as i32 - size.height as i32 - margin,
+                    size.width,
+                    size.height,
+                    area,
                 )
             }
             None => PhysicalPosition::new(100, 100),
@@ -143,8 +207,9 @@ pub fn pip_snap(app: AppHandle) -> Result<(), String> {
             y = bottom;
         }
         // Never lose it off-screen.
-        x = x.clamp(area.position.x, right.max(area.position.x));
-        y = y.clamp(area.position.y, bottom.max(area.position.y));
+        let clamped = clamp_to_area(x, y, size.width, size.height, area);
+        x = clamped.x;
+        y = clamped.y;
     }
     if (x, y) != (pos.x, pos.y) {
         win.set_position(PhysicalPosition::new(x, y))
@@ -165,13 +230,31 @@ pub fn pip_resize(app: AppHandle, delta: f64) -> Result<(), String> {
     let scale = win.scale_factor().map_err(|e| e.to_string())?;
     let old = win.outer_size().map_err(|e| e.to_string())?;
     let pos = win.outer_position().map_err(|e| e.to_string())?;
-    let w = (old.width as f64 / scale + delta).clamp(MIN_WIDTH, MAX_WIDTH);
-    let new = PhysicalSize::new((w * scale) as u32, (w * 9.0 / 16.0 * scale) as u32);
+    let monitor = win.current_monitor().ok().flatten();
+    let max_for_screen = monitor
+        .as_ref()
+        .map(|m| {
+            let area = m.work_area();
+            let by_w = area.size.width as f64 / scale;
+            let by_h = (area.size.height as f64 / scale) * 16.0 / 9.0;
+            by_w.min(by_h)
+        })
+        .unwrap_or(MAX_WIDTH);
+    let upper = MAX_WIDTH.min(max_for_screen).max(MIN_WIDTH);
+    let w = (old.width as f64 / scale + delta).clamp(MIN_WIDTH, upper);
+    let new = PhysicalSize::new(
+        (w * scale).round() as u32,
+        (w * 9.0 / 16.0 * scale).round() as u32,
+    );
     win.set_size(new).map_err(|e| e.to_string())?;
     let dx = (new.width as i32 - old.width as i32) / 2;
     let dy = (new.height as i32 - old.height as i32) / 2;
-    win.set_position(PhysicalPosition::new(pos.x - dx, pos.y - dy))
-        .map_err(|e| e.to_string())?;
+    let target = if let Some(m) = monitor {
+        clamp_to_area(pos.x - dx, pos.y - dy, new.width, new.height, m.work_area())
+    } else {
+        PhysicalPosition::new(pos.x - dx, pos.y - dy)
+    };
+    win.set_position(target).map_err(|e| e.to_string())?;
     crate::settings::set(&app, WIDTH_KEY, json!(w.round()));
     Ok(())
 }

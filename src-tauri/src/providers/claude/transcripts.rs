@@ -9,7 +9,7 @@
 //! Files are read incrementally from the last offset, so each scan only parses
 //! newly appended lines.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -57,7 +57,8 @@ struct Totals {
     /// First day of the window (6 days before today).
     first_day: NaiveDate,
     today: NaiveDate,
-    seen: HashSet<String>,
+    /// `"{msg_id}:{req_id}" -> (input, output, cache_read, cache_write, finished)`.
+    seen: HashMap<String, (u64, u64, u64, u64, bool)>,
     today_tokens: TokenStats,
     daily: [(u64, u64); DAYS],
     /// `(timestamp, tokens)` of the last 5 hours.
@@ -71,7 +72,7 @@ impl Totals {
                 .checked_sub_days(Days::new(DAYS as u64 - 1))
                 .unwrap_or(today),
             today,
-            seen: HashSet::new(),
+            seen: HashMap::new(),
             today_tokens: TokenStats::default(),
             daily: [(0, 0); DAYS],
             recent: VecDeque::new(),
@@ -113,6 +114,10 @@ pub fn scan_loop(ctx: Ctx) {
     let mut totals = Totals::new(Local::now().date_naive());
 
     loop {
+        if !ctx.is_enabled() {
+            std::thread::sleep(SCAN_EVERY);
+            continue;
+        }
         let today = Local::now().date_naive();
         if today != totals.today {
             // New day: the window moves, so recount it from scratch.
@@ -221,29 +226,37 @@ fn read_new_lines(path: &Path, st: &mut FileState, totals: &mut Totals) {
     let Ok(mut file) = File::open(path) else {
         return;
     };
-    if file.seek(SeekFrom::Start(st.offset)).is_err() {
-        return;
-    }
     const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
-    let mut buf = Vec::new();
-    if (&mut file)
-        .take(MAX_READ_BYTES)
-        .read_to_end(&mut buf)
-        .is_err()
-    {
-        return;
-    }
-    // Only consume complete lines; a partially written one is read next time.
-    let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
-        return;
-    };
-    st.offset += last_nl as u64 + 1;
-
-    for line in buf[..last_nl].split(|&b| b == b'\n') {
-        let Ok(v) = serde_json::from_slice::<Value>(line) else {
-            continue;
+    loop {
+        if file.seek(SeekFrom::Start(st.offset)).is_err() {
+            return;
+        }
+        let mut buf = Vec::new();
+        if (&mut file)
+            .take(MAX_READ_BYTES)
+            .read_to_end(&mut buf)
+            .is_err()
+        {
+            return;
+        }
+        if buf.is_empty() {
+            break;
+        }
+        // Only consume complete lines; a partially written one is read next time.
+        let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
+            return;
         };
-        process_line(&v, st, totals);
+        st.offset += last_nl as u64 + 1;
+
+        for line in buf[..last_nl].split(|&b| b == b'\n') {
+            let Ok(v) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            process_line(&v, st, totals);
+        }
+        if (buf.len() as u64) < MAX_READ_BYTES {
+            break;
+        }
     }
 }
 
@@ -358,14 +371,6 @@ fn count_usage(
     else {
         return;
     };
-    let msg_id = v["message"]["id"].as_str().unwrap_or("");
-    let req_id = v["requestId"].as_str().unwrap_or("");
-    if !msg_id.is_empty() || !req_id.is_empty() {
-        let key = format!("{msg_id}:{req_id}");
-        if !totals.seen.insert(key) {
-            return;
-        }
-    }
     let n = |k: &str| usage[k].as_u64().unwrap_or(0);
     let (input, output, cache_read, cache_write) = (
         n("input_tokens"),
@@ -373,22 +378,43 @@ fn count_usage(
         n("cache_read_input_tokens"),
         n("cache_creation_input_tokens"),
     );
-    let all = input + output + cache_read + cache_write;
+    let msg_id = v["message"]["id"].as_str().unwrap_or("");
+    let req_id = v["requestId"].as_str().unwrap_or("");
+    let (d_in, d_out, d_cr, d_cw, d_resp, d_msg) = if !msg_id.is_empty() || !req_id.is_empty() {
+        let key = format!("{msg_id}:{req_id}");
+        let prev = totals.seen.entry(key).or_insert((0, 0, 0, 0, false));
+        let first_seen = *prev == (0, 0, 0, 0, false);
+        let d_in = input.saturating_sub(prev.0);
+        let d_out = output.saturating_sub(prev.1);
+        let d_cr = cache_read.saturating_sub(prev.2);
+        let d_cw = cache_write.saturating_sub(prev.3);
+        let d_resp = u64::from(finished && !prev.4);
+        prev.0 = prev.0.max(input);
+        prev.1 = prev.1.max(output);
+        prev.2 = prev.2.max(cache_read);
+        prev.3 = prev.3.max(cache_write);
+        prev.4 |= finished;
+        (d_in, d_out, d_cr, d_cw, d_resp, u64::from(first_seen))
+    } else {
+        (input, output, cache_read, cache_write, u64::from(finished), 1)
+    };
+    let all = d_in + d_out + d_cr + d_cw;
+    if all == 0 && d_resp == 0 && d_msg == 0 {
+        return;
+    }
     totals.daily[index].0 += all;
     // A response is a finished turn, not every tool-calling step.
-    if finished {
-        totals.daily[index].1 += 1;
-    }
-    if now_ms().saturating_sub(ts_ms) < FIVE_HOURS_MS {
+    totals.daily[index].1 += d_resp;
+    if all > 0 && now_ms().saturating_sub(ts_ms) < FIVE_HOURS_MS {
         totals.recent.push_back((ts_ms, all));
     }
     if day == totals.today {
         let t = &mut totals.today_tokens;
-        t.input += input;
-        t.output += output;
-        t.cache_read += cache_read;
-        t.cache_write += cache_write;
-        t.messages += 1;
+        t.input += d_in;
+        t.output += d_out;
+        t.cache_read += d_cr;
+        t.cache_write += d_cw;
+        t.messages += d_msg;
     }
 }
 
@@ -450,5 +476,64 @@ fn end_status(end: TurnEnd) -> Status {
         Status::Idle
     } else {
         Status::Done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn streamed_assistant_chunks_accumulate_final_tokens_and_responses() {
+        let today = Local::now().date_naive();
+        let mut totals = Totals::new(today);
+        let mut st = FileState::default();
+        let ts = chrono::Utc::now().to_rfc3339();
+
+        // First streamed chunk: stop_reason null, partial output_tokens = 12.
+        let chunk1 = json!({
+            "type": "assistant",
+            "timestamp": ts,
+            "requestId": "req_1",
+            "message": {
+                "id": "msg_1",
+                "stop_reason": null,
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 12,
+                    "cache_read_input_tokens": 500,
+                    "cache_creation_input_tokens": 20
+                },
+                "content": [{ "type": "text", "text": "Hello" }]
+            }
+        });
+        // Final streamed chunk for the same message: stop_reason end_turn, output_tokens = 85.
+        let chunk2 = json!({
+            "type": "assistant",
+            "timestamp": ts,
+            "requestId": "req_1",
+            "message": {
+                "id": "msg_1",
+                "stop_reason": "end_turn",
+                "usage": {
+                    "input_tokens": 100,
+                    "output_tokens": 85,
+                    "cache_read_input_tokens": 500,
+                    "cache_creation_input_tokens": 20
+                },
+                "content": [{ "type": "text", "text": "Hello world" }]
+            }
+        });
+
+        process_line(&chunk1, &mut st, &mut totals);
+        process_line(&chunk2, &mut st, &mut totals);
+
+        assert_eq!(totals.today_tokens.input, 100);
+        assert_eq!(totals.today_tokens.output, 85);
+        assert_eq!(totals.today_tokens.cache_read, 500);
+        assert_eq!(totals.today_tokens.cache_write, 20);
+        assert_eq!(totals.today_tokens.messages, 1);
+        assert_eq!(totals.daily[DAYS - 1], (705, 1));
     }
 }

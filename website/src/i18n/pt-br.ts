@@ -4,16 +4,16 @@ const ptBr: Strings = {
   htmlLang: "pt-BR",
   otherLang: { lang: "en", label: "English" },
   meta: {
-    title: "Island for Windows",
+    title: "Notch Us",
     description:
       "Uma ilha no estilo do iPhone para o topo da área de trabalho do Windows: música, sessões do Claude Code, notificações e mais.",
-    privacyTitle: "Política de Privacidade · Island for Windows",
+    privacyTitle: "Política de Privacidade · Notch Us",
   },
   island: {
     waiting: "Esperando você",
     request: "O Claude Code quer executar",
     command: "bun run build",
-    project: "windows-island",
+    project: "notch-us",
     allow: "Permitir",
     always: "Sempre permitir",
     deny: "Negar",

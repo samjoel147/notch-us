@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import type { ReactNode } from "react";
 import type { Appearance } from "../../core/appearance";
+import { isTauri } from "../../core/bridge";
 import { cn } from "../../core/cn";
 import { draggingFiles } from "../../core/island";
 import { GlassProbes } from "./GlassProbes";
@@ -27,13 +28,16 @@ export function Surface({
 	children: ReactNode;
 }) {
 	const windows = look.style === "windows";
+	const notchIdle = !windows && !big && g.height <= 12;
+	const nativeGlass = isTauri && look.glass !== "off";
 	const dragging = draggingFiles.use();
 
 	return (
 		<motion.div
 			data-glass
 			className={cn(
-				"absolute inset-0 overflow-hidden bg-island shadow-[var(--island-shadow)] backdrop-blur-2xl transition-[box-shadow,background-color] duration-400 ease-[ease]",
+				"absolute inset-0 overflow-hidden bg-island shadow-[var(--island-shadow)] transition-[box-shadow,background-color] duration-400 ease-[ease]",
+				!nativeGlass && "backdrop-blur-2xl",
 				big && "shadow-[var(--island-shadow-big)]",
 				dragging && "shadow-[0_0_32px_rgba(100,210,255,0.4),var(--island-shadow-big)]",
 			)}
@@ -44,7 +48,10 @@ export function Surface({
 		>
 			{/* Liquid Glass optical top sheen layer */}
 			<div
-				className="pointer-events-none absolute inset-x-0 top-0 h-[48%] rounded-t-[inherit] transition-opacity duration-300"
+				className={cn(
+					"pointer-events-none absolute inset-x-0 top-0 h-[48%] rounded-t-[inherit] transition-opacity duration-300",
+					notchIdle && "opacity-0",
+				)}
 				style={{ background: "var(--glass-sheen)" }}
 			/>
 
@@ -69,18 +76,16 @@ export function Surface({
 					key={contentKey}
 					className="absolute top-0 left-1/2 origin-top -translate-x-1/2"
 					style={{ width: g.width, height: g.height }}
-					initial={{ opacity: 0, scale: 0.9, filter: "blur(10px)" }}
+					initial={{ opacity: 0, scale: 0.96 }}
 					animate={{
 						opacity: 1,
 						scale: 1,
-						filter: "blur(0px)",
-						transition: { duration: 0.32, delay: 0.06, ease: [0.2, 0.9, 0.3, 1] },
+						transition: { duration: 0.22, delay: 0.03, ease: [0.2, 0.9, 0.3, 1] },
 					}}
 					exit={{
 						opacity: 0,
-						scale: 0.94,
-						filter: "blur(8px)",
-						transition: { duration: 0.16, ease: "easeIn" },
+						scale: 0.96,
+						transition: { duration: 0.12, ease: "easeIn" },
 					}}
 				>
 					{children}
@@ -88,7 +93,12 @@ export function Surface({
 			</AnimatePresence>
 			<PrivacyIndicator big={big} />
 			{rim}
-			<div className="pointer-events-none absolute inset-0 rounded-[inherit] shadow-[var(--specular)] transition-all duration-300" />
+			<div
+				className={cn(
+					"pointer-events-none absolute inset-0 rounded-[inherit] shadow-[var(--specular)] transition-all duration-300",
+					notchIdle && "opacity-0",
+				)}
+			/>
 			<GlassProbes />
 		</motion.div>
 	);

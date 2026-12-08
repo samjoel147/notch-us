@@ -3,7 +3,9 @@ import { motion } from "motion/react";
 import { Badge } from "../../../components/Glyph";
 import { providerAction, useProvider } from "../../../core/bridge";
 import { cn } from "../../../core/cn";
+import { useT } from "../../../core/i18n";
 import { useIsland } from "../../../core/island";
+import { useShortcutKeys } from "../../../core/shortcuts";
 import { ACTIVITIES_PROVIDER, type ActivitiesState, type Activity } from "../types";
 
 /** Opens what an activity points to: its link or app, or the module it came from. */
@@ -16,6 +18,8 @@ export function useOpenActivity() {
 }
 
 export function PrivacyCard({ activity: a }: { activity: Activity }) {
+	const t = useT();
+	const muteKeys = useShortcutKeys("mute");
 	const state = useProvider<ActivitiesState>(ACTIVITIES_PROVIDER);
 	const privacy = state?.privacy;
 	const micMuted = privacy?.micMuted ?? false;
@@ -26,6 +30,8 @@ export function PrivacyCard({ activity: a }: { activity: Activity }) {
 		providerAction(ACTIVITIES_PROVIDER, "toggleMic");
 	};
 
+	const muteLabel = micMuted ? t("system.privacy.unmute") : t("system.privacy.mute");
+
 	return (
 		<div className="flex flex-col gap-2.5 rounded-[16px] bg-card p-3 border border-hairline">
 			<div className="flex items-center justify-between gap-3">
@@ -34,7 +40,7 @@ export function PrivacyCard({ activity: a }: { activity: Activity }) {
 					<div className="flex min-w-0 flex-col">
 						<span className="truncate text-[14px] font-[650] text-text">{a.title}</span>
 						<span className="truncate text-[12px] text-text-dim">
-							{micMuted ? "Microphone input muted" : (a.subtitle ?? "Active audio/video capture")}
+							{micMuted ? t("system.privacy.micMuted") : (a.subtitle ?? t("system.privacy.micOn"))}
 						</span>
 					</div>
 				</div>
@@ -48,17 +54,21 @@ export function PrivacyCard({ activity: a }: { activity: Activity }) {
 							? "bg-red-500/20 text-danger border border-red-500/30 hover:bg-red-500/30"
 							: "bg-surface-control text-text hover:bg-white/15 border border-hairline",
 					)}
-					title="Click or press Alt+M to toggle mute"
+					title={muteKeys ? `${muteLabel} (${muteKeys})` : muteLabel}
 				>
 					{micMuted ? <MicOff size={13} className="text-danger" /> : <Mic size={13} className="text-warn" />}
-					<span>{micMuted ? "Unmute Mic" : "Mute Mic"}</span>
-					<kbd className="ml-1 rounded bg-white/10 px-1 py-0.5 font-mono text-[9.5px] text-text-dim">Alt+M</kbd>
+					<span>{muteLabel}</span>
+					{muteKeys && (
+						<kbd className="ml-1 rounded bg-white/10 px-1 py-0.5 font-mono text-[9.5px] text-text-dim">{muteKeys}</kbd>
+					)}
 				</button>
 			</div>
 
 			{apps.length > 0 && (
 				<div className="flex flex-col gap-1.5 pt-2 border-t border-hairline/60">
-					<span className="text-[10.5px] font-bold uppercase tracking-wider text-text-dim">Capturing Applications</span>
+					<span className="text-[10.5px] font-bold uppercase tracking-wider text-text-dim">
+						{t("system.privacy.using")}
+					</span>
 					<div className="flex flex-wrap gap-1.5">
 						{apps.map((app) => (
 							<div
@@ -83,7 +93,11 @@ export function PrivacyCard({ activity: a }: { activity: Activity }) {
 												: "bg-warn/20 text-warn",
 									)}
 								>
-									{app.kind === "camera" ? "Camera" : app.kind === "both" ? "Cam + Mic" : "Mic"}
+									{app.kind === "camera"
+										? t("system.privacy.camOnly")
+										: app.kind === "both"
+											? t("system.privacy.camMic")
+											: t("system.privacy.micOnly")}
 								</span>
 							</div>
 						))}

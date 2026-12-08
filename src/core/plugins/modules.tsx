@@ -35,8 +35,11 @@ function toModule(plugin: PluginInfo, def: PluginModuleDef): IslandModule {
 export function usePluginModules(): IslandModule[] {
 	const plugins = usePlugins();
 	const values = useSettings();
+	const generation = usePluginGeneration();
 	const runnable = plugins.filter((p) => isRunnable(p, values));
-	const signature = runnable.map((p) => `${p.id}@${p.version}:${p.installedAt}`).join(",");
+	const signature = runnable
+		.map((p) => `${p.id}@${p.version}:${p.installedAt}${p.dev ? `:${generation}` : ""}`)
+		.join(",");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: keyed on a signature so unrelated settings changes keep the list
 	return useMemo(
 		() => runnable.flatMap((p) => (p.manifest?.modules ?? []).map((def) => toModule(p, def))),

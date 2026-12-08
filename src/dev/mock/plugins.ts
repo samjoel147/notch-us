@@ -38,10 +38,51 @@ const examples: PluginSource = {
 let sources: PluginSource[] = [examples];
 
 type Args = Record<string, unknown>;
-const granted = (plugin: unknown, permission: string) =>
-	getPlugins()
-		.find((p) => p.id === plugin)
-		?.granted.includes(permission);
+const permissionsOf = (plugin: unknown) => getPlugins().find((p) => p.id === plugin)?.granted ?? [];
+const granted = (plugin: unknown, permission: string) => permissionsOf(plugin).includes(permission);
+
+export function allowsHost(plugin: unknown, url: URL): boolean {
+	const host = url.hostname.toLowerCase();
+	const port = url.port ? Number(url.port) : 443;
+	return permissionsOf(plugin).some((p) => {
+		if (!p.startsWith("network:")) return false;
+		const pattern = p.slice(8);
+		const colon = pattern.lastIndexOf(":");
+		const patternHost = colon === -1 ? pattern : pattern.slice(0, colon);
+		const patternPort = colon === -1 ? null : Number(pattern.slice(colon + 1));
+		if (patternPort !== null && patternPort !== port) return false;
+		if (patternHost.startsWith("*.")) {
+			const base = patternHost.slice(2);
+			return host === base || host.endsWith(`.${base}`);
+		}
+		return host === patternHost;
+	});
+}
+
+export function allowsPath(plugin: unknown, rawPath: string): boolean {
+	const normalized = rawPath.replace(/\\/g, "/");
+	if (normalized.split("/").includes("..")) return false;
+	return permissionsOf(plugin).some((p) => {
+		if (!p.startsWith("fs:read:")) return false;
+		const pattern = p.slice(8);
+		if (pattern.endsWith("/**")) {
+			const prefix = pattern.slice(0, -2);
+			return normalized.startsWith(prefix) && normalized.length > prefix.length;
+		}
+		if (pattern.endsWith("/*")) {
+			const prefix = pattern.slice(0, -1);
+			return normalized.startsWith(prefix) && !normalized.slice(prefix.length).includes("/");
+		}
+		return normalized === pattern;
+	});
+}
+
+export function validateOpenUrl(plugin: unknown, url: unknown): URL {
+	if (!granted(plugin, "open-url")) throw new Error(`${String(plugin)}: permission 'open-url' wasn't granted`);
+	const parsed = new URL(String(url));
+	if (parsed.protocol !== "https:") throw new Error("only https links");
+	return parsed;
+}
 
 export const pluginsMock = defineMock({
 	label: "Plugins",
@@ -124,22 +165,43 @@ export const pluginsMock = defineMock({
 		},
 		plugin_fetch: async (args) => {
 			const { plugin, request } = args as { plugin: string; request: { url: string; method?: string } };
-			const host = new URL(request.url).host;
-			if (!granted(plugin, `network:${host}`)) throw new Error(`permission 'network:${host}' wasn't granted`);
+			const url = new URL(request.url);
+			if (url.protocol !== "https:") throw new Error("only https requests");
+			if (url.username || url.password) throw new Error("links with credentials aren't allowed");
+			if (!allowsHost(plugin, url)) throw new Error(`permission 'network:${url.hostname}' wasn't granted`);
 			const res = await fetch(request.url, { method: request.method });
 			const bytes = new Uint8Array(await res.arrayBuffer());
 			let binary = "";
 			for (const b of bytes) binary += String.fromCharCode(b);
 			return { status: res.status, url: res.url, headers: {}, body: btoa(binary) };
 		},
-		plugin_open_url: (args) => void window.open(String((args as Args).url), "_blank"),
-		plugin_clipboard: async (args) => {
-			const { text } = args as Args;
-			if (typeof text === "string") await navigator.clipboard.writeText(text);
-			else return navigator.clipboard.readText();
+		plugin_open_url: (args) => {
+			const { plugin, url } = args as { plugin: unknown; url: unknown };
+			const parsed = validateOpenUrl(plugin, url);
+			window.open(parsed.toString(), "_blank");
 		},
-		plugin_read_file: () => {
+		plugin_clipboard: async (args) => {
+			const { plugin, text } = args as Args;
+			if (typeof text === "string") {
+				if (!granted(plugin, "clipboard:write"))
+					throw new Error(`${String(plugin)}: permission 'clipboard:write' wasn't granted`);
+				await navigator.clipboard.writeText(text);
+			} else {
+				if (!granted(plugin, "clipboard:read"))
+					throw new Error(`${String(plugin)}: permission 'clipboard:read' wasn't granted`);
+				return navigator.clipboard.readText();
+			}
+		},
+		plugin_read_file: (args) => {
+			const { plugin, path } = args as { plugin: unknown; path: unknown };
+			if (!allowsPath(plugin, String(path ?? ""))) {
+				throw new Error(`${String(plugin)}: reading ${String(path)} wasn't granted`);
+			}
 			throw new Error("no files in the preview");
+		},
+		plugin_can_read_provider: (args) => {
+			const { plugin, provider } = args as { plugin: unknown; provider: unknown };
+			return !!granted(plugin, `provider:${String(provider)}`);
 		},
 	},
 });

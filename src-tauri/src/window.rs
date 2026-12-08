@@ -23,9 +23,10 @@ pub const PRESS_OUTSIDE_EVENT: &str = "island://press-outside";
 pub const RECENTER_EVENT: &str = "island://recenter";
 
 /// Strip height in logical pixels: the tallest island (`MAX_HEIGHT` in the
-/// frontend's `geometry.ts`) plus its shadow and spring overshoot. Outside the
-/// hit rects the strip lets clicks through, so the spare room costs nothing.
-pub const STRIP_HEIGHT: f64 = 640.0;
+/// frontend's `geometry.ts`) scaled up to 1.15x, plus its shadow and spring
+/// overshoot. Outside the hit rects the strip lets clicks through, so the spare
+/// room costs nothing.
+pub const STRIP_HEIGHT: f64 = 740.0;
 
 /// The last window in front that wasn't one of ours: what "ask about the
 /// screen" captures, and where focus goes back to after typing in the island.

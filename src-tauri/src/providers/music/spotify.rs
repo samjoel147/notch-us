@@ -66,11 +66,12 @@ struct Device {
     level: f32,
 }
 
-#[derive(Default)]
 pub struct Spotify {
     hub: OnceLock<Arc<Hub>>,
     /// The music panel shows Spotify with no mixer entry: read the API.
     wanted: AtomicBool,
+    /// Cached token presence to avoid polling Windows Credential Manager every 3s.
+    has_token: AtomicBool,
     connecting: AtomicBool,
     cancel: AtomicBool,
     access: Mutex<Option<(String, u64)>>,
@@ -78,19 +79,39 @@ pub struct Spotify {
     /// Level to go back to on unmute: the API has no mute, only volume 0.
     restore: Mutex<Option<f32>>,
     /// Latest volume a drag asked for, and who is sending it (see `set_volume`).
-    pending: Mutex<Option<u32>>,
+    pending: Mutex<Option<(u32, f32, Option<f32>)>>,
     sending: Mutex<()>,
     error: Mutex<Option<String>>,
+}
+
+impl Default for Spotify {
+    fn default() -> Self {
+        Self {
+            hub: OnceLock::new(),
+            wanted: AtomicBool::new(false),
+            has_token: AtomicBool::new(false),
+            connecting: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            access: Mutex::default(),
+            device: Mutex::default(),
+            restore: Mutex::default(),
+            pending: Mutex::default(),
+            sending: Mutex::default(),
+            error: Mutex::default(),
+        }
+    }
 }
 
 impl Spotify {
     pub fn start(self: &Arc<Self>, hub: Arc<Hub>) {
         let _ = self.hub.set(hub);
+        self.has_token
+            .store(credentials::read(TOKEN_TARGET).is_some(), Ordering::Relaxed);
         self.publish();
         let me = self.clone();
         std::thread::spawn(move || {
             loop {
-                if me.wanted.load(Ordering::Relaxed) && credentials::read(TOKEN_TARGET).is_some() {
+                if me.wanted.load(Ordering::Relaxed) && me.has_token.load(Ordering::Relaxed) {
                     me.read_device();
                 } else {
                     *me.device.lock().unwrap() = None;
@@ -122,36 +143,61 @@ impl Spotify {
     /// Same shape as the mixer's: muting stores the level and sets 0.
     pub fn set_volume(&self, level: Option<f32>, muted: Option<bool>) -> Result<(), String> {
         let current = self.device.lock().unwrap().as_ref().map(|d| d.level);
-        let level = match (level, muted) {
-            (_, Some(true)) => {
-                *self.restore.lock().unwrap() = current.filter(|&l| l > 0.0).or(Some(UNMUTE_LEVEL));
-                0.0
-            }
+        let prev_restore = *self.restore.lock().unwrap();
+        let (level, new_restore) = match (level, muted) {
+            (_, Some(true)) => (
+                0.0,
+                current
+                    .filter(|&l| l > 0.0)
+                    .or(prev_restore)
+                    .or(Some(UNMUTE_LEVEL)),
+            ),
             (Some(level), _) => {
-                self.restore.lock().unwrap().take();
-                level
+                let restore = if level > 0.0 {
+                    None
+                } else {
+                    current.filter(|&l| l > 0.0).or(prev_restore)
+                };
+                (level, restore)
             }
-            (None, Some(false)) => self.restore.lock().unwrap().take().unwrap_or(UNMUTE_LEVEL),
+            (None, Some(false)) => (prev_restore.unwrap_or(UNMUTE_LEVEL), None),
             (None, None) => return Ok(()),
         };
-        if let Some(device) = self.device.lock().unwrap().as_mut() {
-            device.level = level;
-        }
 
         // A drag asks many times a second; each request takes a round trip.
         // Whoever holds `sending` sends the latest level, the rest just leave it.
-        *self.pending.lock().unwrap() = Some((level * 100.0).round() as u32);
+        *self.pending.lock().unwrap() = Some(((level * 100.0).round() as u32, level, new_restore));
         loop {
             let Ok(guard) = self.sending.try_lock() else {
                 return Ok(());
             };
-            while let Some(percent) = self.pending.lock().unwrap().take() {
-                self.api(|token| {
+            while let Some((percent, target_level, target_restore)) = self.pending.lock().unwrap().take() {
+                let res = self.api(|token| {
                     agent()
                         .put(&format!("{API}/me/player/volume?volume_percent={percent}"))
                         .header("Authorization", &format!("Bearer {token}"))
                         .send_empty()
-                })?;
+                });
+                match res {
+                    Ok(_) => {
+                        *self.restore.lock().unwrap() = target_restore;
+                        if let Some(device) = self.device.lock().unwrap().as_mut() {
+                            device.level = target_level;
+                        }
+                        if self.error.lock().unwrap().take().is_some() {
+                            self.publish();
+                        }
+                    }
+                    Err(e) => {
+                        let mut err_guard = self.error.lock().unwrap();
+                        if err_guard.as_deref() != Some(e.as_str()) {
+                            *err_guard = Some(e.clone());
+                            drop(err_guard);
+                            self.publish();
+                        }
+                        return Err(e);
+                    }
+                }
             }
             drop(guard);
             // A level may have landed after the last take, while the lock was held.
@@ -195,6 +241,7 @@ impl Spotify {
         let result = authorize(hub, &client, &self.cancel);
         self.connecting.store(false, Ordering::SeqCst);
         credentials::write(TOKEN_TARGET, &result?)?;
+        self.has_token.store(true, Ordering::Relaxed);
         *self.access.lock().unwrap() = None;
         *self.error.lock().unwrap() = None;
         Ok(())
@@ -202,6 +249,7 @@ impl Spotify {
 
     fn forget(&self) -> Result<(), String> {
         credentials::delete(TOKEN_TARGET)?;
+        self.has_token.store(false, Ordering::Relaxed);
         *self.access.lock().unwrap() = None;
         *self.device.lock().unwrap() = None;
         *self.error.lock().unwrap() = None;

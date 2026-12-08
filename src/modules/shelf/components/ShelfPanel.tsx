@@ -24,10 +24,12 @@ import { type PointerEvent, type ReactNode, useEffect, useRef, useState } from "
 import { TextButton } from "../../../components/ui/button";
 import { providerAction } from "../../../core/bridge";
 import { cn } from "../../../core/cn";
-import { useT } from "../../../core/i18n";
+import { type Translate, useT } from "../../../core/i18n";
 import { draggingFiles, useIsland } from "../../../core/island";
+import { useSetting } from "../../../core/settings";
 import { attachFiles, requestAskFocus, useAskEnabled } from "../../ask/store";
 import { SHELF_PROVIDER, type ShelfItem, type ShelfState, shelfAction } from "../actions";
+import { shelfSettings } from "../settings";
 
 const DRAG_THRESHOLD = 5;
 const VIEW_MODE_KEY = "island.shelf.viewMode";
@@ -40,20 +42,21 @@ function formatBytes(bytes: number): string {
 	return `${Number.parseFloat((bytes / k ** i).toFixed(1))} ${sizes[i]}`;
 }
 
-function getKindLabel(item: ShelfItem): string {
-	if (item.isDir) return "Folder";
-	if (item.kind === "link") return "Web Link";
-	if (item.kind === "image") return `${item.ext.toUpperCase()} Image`;
-	if (item.kind === "video") return `${item.ext.toUpperCase()} Video`;
-	if (item.kind === "audio") return `${item.ext.toUpperCase()} Audio`;
-	if (item.kind === "document") return `${item.ext.toUpperCase()} Doc`;
-	if (item.kind === "archive") return `${item.ext.toUpperCase()} Archive`;
-	if (item.kind === "code") return `${item.ext.toUpperCase()} Source`;
-	return item.ext ? `${item.ext.toUpperCase()} File` : "File";
+function getKindLabel(t: Translate, item: ShelfItem): string {
+	if (item.isDir) return t("shelf.kinds.folder");
+	if (item.kind === "link") return t("shelf.kinds.webLink");
+	const ext = item.ext.toUpperCase();
+	if (item.kind === "image") return t("shelf.kinds.image", { ext });
+	if (item.kind === "video") return t("shelf.kinds.video", { ext });
+	if (item.kind === "audio") return t("shelf.kinds.audio", { ext });
+	if (item.kind === "document") return t("shelf.kinds.doc", { ext });
+	if (item.kind === "archive") return t("shelf.kinds.archive", { ext });
+	if (item.kind === "code") return t("shelf.kinds.source", { ext });
+	return t("shelf.kinds.file", { ext }).trim();
 }
 
-function cleanItemName(item: ShelfItem): string {
-	if (!item.name) return "Unnamed file";
+function cleanItemName(t: Translate, item: ShelfItem): string {
+	if (!item.name) return t("shelf.kinds.unnamed");
 	const normalized = item.name.replace(/\\/g, "/");
 	return normalized.split("/").pop() || item.name;
 }
@@ -62,18 +65,34 @@ function cleanItemName(item: ShelfItem): string {
 export function ShelfPanel({ state }: { state: ShelfState | undefined }) {
 	const t = useT();
 	const dragging = draggingFiles.use();
+	const confirmClear = useSetting(shelfSettings.confirmClear);
+	const defaultGrid = useSetting(shelfSettings.defaultGrid);
 	const items = state?.items ?? [];
 	const [allCopied, setAllCopied] = useState(false);
+	const [confirmingClear, setConfirmingClear] = useState(false);
 	const allCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const prevDefaultGrid = useRef(defaultGrid);
 
 	const [viewMode, setViewModeState] = useState<"grid" | "list">(() => {
 		try {
 			const saved = localStorage.getItem(VIEW_MODE_KEY);
-			return saved === "list" ? "list" : "grid";
+			if (saved === "grid" || saved === "list") return saved;
 		} catch {
-			return "grid";
+			// Ignore storage errors
 		}
+		return defaultGrid ? "grid" : "list";
 	});
+
+	useEffect(() => {
+		if (prevDefaultGrid.current !== defaultGrid) {
+			prevDefaultGrid.current = defaultGrid;
+			setViewModeState(defaultGrid ? "grid" : "list");
+		}
+	}, [defaultGrid]);
+
+	useEffect(() => {
+		if (items.length === 0) setConfirmingClear(false);
+	}, [items.length]);
 
 	useEffect(() => {
 		return () => {
@@ -163,16 +182,45 @@ export function ShelfPanel({ state }: { state: ShelfState | undefined }) {
 						</button>
 					</div>
 
-					{items.length > 0 && (
-						<TextButton
-							onClick={() => providerAction(SHELF_PROVIDER, "clear")}
-							className="flex items-center gap-1 text-[11.5px] text-red-400 hover:text-red-300"
-							title={t("shelf.clear")}
-						>
-							<Trash2Icon size={12} />
-							<span>{t("shelf.clear")}</span>
-						</TextButton>
-					)}
+					{items.length > 0 &&
+						(confirmingClear ? (
+							<div className="flex items-center gap-1.5 rounded-lg border border-red-400/35 bg-red-500/12 px-2 py-0.5">
+								<span className="text-[10.5px] font-medium text-red-200">{t("shelf.confirmClearPrompt")}</span>
+								<button
+									type="button"
+									onClick={() => {
+										setConfirmingClear(false);
+										providerAction(SHELF_PROVIDER, "clear");
+									}}
+									className="rounded-md bg-red-500/80 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-red-500 cursor-pointer"
+								>
+									{t("shelf.confirmClearAction")}
+								</button>
+								<button
+									type="button"
+									onClick={() => setConfirmingClear(false)}
+									title={t("shelf.remove")}
+									className="grid size-4.5 place-items-center rounded text-text-dim hover:text-text cursor-pointer"
+								>
+									<XIcon size={10} />
+								</button>
+							</div>
+						) : (
+							<TextButton
+								onClick={() => {
+									if (confirmClear) {
+										setConfirmingClear(true);
+									} else {
+										providerAction(SHELF_PROVIDER, "clear");
+									}
+								}}
+								className="flex items-center gap-1 text-[11.5px] text-red-400 hover:text-red-300"
+								title={t("shelf.clear")}
+							>
+								<Trash2Icon size={12} />
+								<span>{t("shelf.clear")}</span>
+							</TextButton>
+						))}
 				</div>
 			</div>
 
@@ -196,7 +244,7 @@ export function ShelfPanel({ state }: { state: ShelfState | undefined }) {
 							<DownloadIcon size={26} />
 						</div>
 						<span className="text-[13px] font-semibold text-text">{t("shelf.empty")}</span>
-						<span className="text-[11px] text-text-dim">{t("shelf.dropOverlay")}</span>
+						<span className="text-[11px] text-text-dim">{t("shelf.drop")}</span>
 					</div>
 				) : (
 					<div
@@ -254,11 +302,11 @@ function GridCard({ item }: { item: ShelfItem }) {
 
 	const copyPath = (e: React.MouseEvent) => {
 		e.stopPropagation();
-		navigator.clipboard.writeText(item.targetUrl || item.path);
-		shelfAction("copy_path", item.path);
-		setCopied("path");
-		if (copyTimer.current) clearTimeout(copyTimer.current);
-		copyTimer.current = setTimeout(() => setCopied(null), 1500);
+		shelfAction("copy_path", item.path).then(() => {
+			setCopied("path");
+			if (copyTimer.current) clearTimeout(copyTimer.current);
+			copyTimer.current = setTimeout(() => setCopied(null), 1500);
+		});
 	};
 
 	const reveal = (e: React.MouseEvent) => {
@@ -303,10 +351,10 @@ function GridCard({ item }: { item: ShelfItem }) {
 			{/* Label & Metadata */}
 			<div className="flex w-full flex-col items-center text-center">
 				<span className="line-clamp-1 w-full text-[11.5px] font-semibold text-text" title={item.name}>
-					{cleanItemName(item)}
+					{cleanItemName(t, item)}
 				</span>
 				<span className="text-[10px] font-medium text-text-dim mt-0.5 tabular-nums">
-					{item.isDir ? "Folder" : formatBytes(item.size)}
+					{item.isDir ? t("shelf.kinds.folder") : formatBytes(item.size)}
 				</span>
 			</div>
 
@@ -403,11 +451,11 @@ function ListRow({ item }: { item: ShelfItem }) {
 
 	const copyPath = (e: React.MouseEvent) => {
 		e.stopPropagation();
-		navigator.clipboard.writeText(item.targetUrl || item.path);
-		shelfAction("copy_path", item.path);
-		setCopied("path");
-		if (copyTimer.current) clearTimeout(copyTimer.current);
-		copyTimer.current = setTimeout(() => setCopied(null), 1500);
+		shelfAction("copy_path", item.path).then(() => {
+			setCopied("path");
+			if (copyTimer.current) clearTimeout(copyTimer.current);
+			copyTimer.current = setTimeout(() => setCopied(null), 1500);
+		});
 	};
 
 	const reveal = (e: React.MouseEvent) => {
@@ -446,12 +494,12 @@ function ListRow({ item }: { item: ShelfItem }) {
 				</div>
 				<div className="flex flex-col min-w-0 flex-1">
 					<span className="truncate text-[12px] font-semibold text-text" title={item.name}>
-						{cleanItemName(item)}
+						{cleanItemName(t, item)}
 					</span>
 					<div className="flex items-center gap-1.5 text-[10.5px] text-text-dim">
-						<span className="tabular-nums">{item.isDir ? "Folder" : formatBytes(item.size)}</span>
+						<span className="tabular-nums">{item.isDir ? t("shelf.kinds.folder") : formatBytes(item.size)}</span>
 						<span>•</span>
-						<span>{getKindLabel(item)}</span>
+						<span>{getKindLabel(t, item)}</span>
 					</div>
 				</div>
 			</div>

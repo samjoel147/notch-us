@@ -4,6 +4,7 @@ use std::time::Duration;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetKeyState, VK_CAPITAL, VK_NUMLOCK};
 
 use super::{Activities, Activity, GREEN};
+use crate::i18n;
 
 const POLL: Duration = Duration::from_millis(50);
 
@@ -25,13 +26,13 @@ pub fn watch(activities: Activities) {
             std::thread::sleep(Duration::from_millis(15));
             let is_on = unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 };
             last_caps_on = is_on;
-            show_key_alert(&activities, "system.caps_lock", "Caps Lock", is_on);
+            show_key_alert(&activities, true, is_on);
         } else if !caps_down {
             // Also catch toggle if updated externally
             let is_on = unsafe { GetKeyState(VK_CAPITAL.0 as i32) & 1 != 0 };
             if is_on != last_caps_on && !was_caps_down {
                 last_caps_on = is_on;
-                show_key_alert(&activities, "system.caps_lock", "Caps Lock", is_on);
+                show_key_alert(&activities, true, is_on);
             }
         }
 
@@ -39,12 +40,12 @@ pub fn watch(activities: Activities) {
             std::thread::sleep(Duration::from_millis(15));
             let is_on = unsafe { GetKeyState(VK_NUMLOCK.0 as i32) & 1 != 0 };
             last_num_on = is_on;
-            show_key_alert(&activities, "system.num_lock", "Num Lock", is_on);
+            show_key_alert(&activities, false, is_on);
         } else if !num_down {
             let is_on = unsafe { GetKeyState(VK_NUMLOCK.0 as i32) & 1 != 0 };
             if is_on != last_num_on && !was_num_down {
                 last_num_on = is_on;
-                show_key_alert(&activities, "system.num_lock", "Num Lock", is_on);
+                show_key_alert(&activities, false, is_on);
             }
         }
 
@@ -54,10 +55,16 @@ pub fn watch(activities: Activities) {
     }
 }
 
-fn show_key_alert(activities: &Activities, id: &str, title: &str, is_on: bool) {
+fn show_key_alert(activities: &Activities, is_caps: bool, is_on: bool) {
+    let app = activities.app();
+    let (id, key) = match (is_caps, is_on) {
+        (true, true) => ("system.caps_lock.on", "system.keyboard.capsOn"),
+        (true, false) => ("system.caps_lock.off", "system.keyboard.capsOff"),
+        (false, true) => ("system.num_lock.on", "system.keyboard.numOn"),
+        (false, false) => ("system.num_lock.off", "system.keyboard.numOff"),
+    };
     let mut alert = Activity::alert(id, "keyboard", Duration::from_millis(1400));
-    alert.title = title.to_string();
-    alert.subtitle = Some(if is_on { "Active".to_string() } else { "Off".to_string() });
+    alert.title = i18n::t(app, key);
     alert.icon = Some(if is_on { "lock_on".to_string() } else { "lock_off".to_string() });
     alert.color = is_on.then(|| GREEN.into());
     alert.priority = 85;

@@ -76,13 +76,22 @@ fn serve<R: Runtime>(app: &tauri::AppHandle<R>, path: &str) -> Response<Vec<u8>>
     let Some(manifest) = &loaded.manifest else {
         return plain(StatusCode::NOT_FOUND, "no such plugin");
     };
-    if super::is_disabled(app, plugin) {
+    if super::is_disabled(app, plugin) && !is_declared_icon(manifest, file) {
         return plain(StatusCode::FORBIDDEN, "plugin is turned off");
     }
 
     if file == BACKGROUND_PAGE {
         return match &manifest.background {
-            Some(script) if script.ends_with(".html") => serve_file(&loaded, plugin, script),
+            Some(script) if script.ends_with(".html") => {
+                // Redirect to the background page's actual path so relative assets resolve properly.
+                Response::builder()
+                    .status(StatusCode::FOUND)
+                    .header(header::LOCATION, format!("/{plugin}/{script}"))
+                    .header(header::CACHE_CONTROL, "no-store")
+                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                    .body(Vec::new())
+                    .unwrap_or_else(|_| Response::new(Vec::new()))
+            }
             Some(script) => respond(
                 with_sdk(&format!(
                     "<!doctype html><html><head><meta charset=\"utf-8\"></head><body>\
@@ -95,6 +104,17 @@ fn serve<R: Runtime>(app: &tauri::AppHandle<R>, path: &str) -> Response<Vec<u8>>
         };
     }
     serve_file(&loaded, plugin, file)
+}
+
+fn is_declared_icon(manifest: &super::manifest::Manifest, file: &str) -> bool {
+    if !content_type(file).starts_with("image/") {
+        return false;
+    }
+    manifest.icon.as_deref() == Some(file)
+        || manifest
+            .modules
+            .iter()
+            .any(|m| m.icon.as_deref() == Some(file))
 }
 
 fn serve_file(loaded: &super::registry::Loaded, plugin: &str, file: &str) -> Response<Vec<u8>> {
@@ -115,6 +135,21 @@ fn serve_file(loaded: &super::registry::Loaded, plugin: &str, file: &str) -> Res
     }
 }
 
+fn find_tag_end(lower: &str, tag: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(rel) = lower[from..].find(tag) {
+        let idx = from + rel;
+        let after = lower.as_bytes().get(idx + tag.len()).copied();
+        if matches!(after, Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'/'))
+            && let Some(end) = lower[idx..].find('>')
+        {
+            return Some(idx + end + 1);
+        }
+        from = idx + tag.len();
+    }
+    None
+}
+
 /// Puts the SDK first in `<head>`, ahead of the plugin's own scripts.
 fn with_sdk(html: &str) -> Vec<u8> {
     let major = SDK_VERSION.0;
@@ -122,14 +157,7 @@ fn with_sdk(html: &str) -> Vec<u8> {
         "<link rel=\"stylesheet\" href=\"/__sdk/{major}.css\"><script src=\"/__sdk/{major}.js\"></script>"
     );
     let lower = html.to_ascii_lowercase();
-    let at = lower
-        .find("<head")
-        .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
-        .or_else(|| {
-            lower
-                .find("<html")
-                .and_then(|i| lower[i..].find('>').map(|j| i + j + 1))
-        });
+    let at = find_tag_end(&lower, "<head").or_else(|| find_tag_end(&lower, "<html"));
     match at {
         Some(at) => format!("{}{tags}{}", &html[..at], &html[at..]),
         None => format!("{tags}{html}"),
@@ -234,6 +262,27 @@ mod tests {
         assert!(html.find("<HEAD>").unwrap() < sdk);
         let bare = String::from_utf8(with_sdk("<p>hi</p>")).unwrap();
         assert!(bare.starts_with("<link"));
+        let with_header =
+            String::from_utf8(with_sdk("<header>Title</header><script src=\"app.js\"></script>"))
+                .unwrap();
+        assert!(with_header.starts_with("<link"));
+        assert!(!with_header.contains("<header><link"));
+    }
+
+    #[test]
+    fn allows_only_declared_image_icons_when_disabled() {
+        let m = super::super::manifest::Manifest::parse(
+            r#"{
+                "id": "demo", "version": "1.0.0", "sdk": "1.0", "name": "n",
+                "icon": "icon.svg",
+                "modules": [{ "id": "m", "title": "t", "icon": "m.png", "panel": "panel.html" }]
+            }"#,
+        )
+        .unwrap();
+        assert!(is_declared_icon(&m, "icon.svg"));
+        assert!(is_declared_icon(&m, "m.png"));
+        assert!(!is_declared_icon(&m, "panel.html"));
+        assert!(!is_declared_icon(&m, "other.png"));
     }
 
     #[test]

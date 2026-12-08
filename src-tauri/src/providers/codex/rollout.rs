@@ -18,12 +18,16 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use chrono::{DateTime, Days, Local, NaiveDate};
 use serde_json::Value;
+use tauri::Manager;
 
-use super::{CodexState, LimitWindow, Limits, Session, codex_home};
+use super::{CodexState, LimitWindow, Limits, Session, codex_home, is_enabled};
 use crate::hub::Hub;
+use crate::i18n;
+use crate::providers::activities::{self, Activity as PopActivity, GREEN, RED};
 use crate::providers::claude::activity::{Activity, file_name, host};
 use crate::providers::claude::{DayUsage, Status, TokenStats, Usage, preview, project_name};
 use crate::providers::now_ms;
+use crate::settings::Settings;
 
 const SCAN_EVERY: Duration = Duration::from_secs(2);
 /// Only list sessions active this recently.
@@ -106,8 +110,14 @@ pub fn scan_loop(hub: Arc<Hub>) {
     let mut files: HashMap<PathBuf, FileState> = HashMap::new();
     let mut totals = Totals::new(Local::now().date_naive());
     let mut limits: Option<Limits> = None;
+    let mut initial = true;
+    let mut last_statuses: HashMap<String, Status> = HashMap::new();
 
     loop {
+        if !is_enabled() {
+            std::thread::sleep(SCAN_EVERY);
+            continue;
+        }
         let today = Local::now().date_naive();
         if today != totals.today {
             // New day: the window moves, so recount it from scratch.
@@ -146,6 +156,49 @@ pub fn scan_loop(hub: Arc<Hub>) {
             expire(l, now / 1000);
         }
         let sessions = sessions(&mut files, now);
+        let alert_enabled = hub
+            .app()
+            .try_state::<Settings>()
+            .and_then(|s| s.get("agents.completionAlert"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        for s in &sessions {
+            let prev = last_statuses.insert(s.id.clone(), s.status);
+            if !initial
+                && s.status == Status::Done
+                && prev != Some(Status::Done)
+                && alert_enabled
+                && let Some(activities) = activities::handle()
+            {
+                let failed = s.activity.as_ref().is_some_and(|a| a.kind == "failed");
+                let status_label = i18n::t(
+                    hub.app(),
+                    if failed {
+                        "activity.failed"
+                    } else {
+                        "agents.status.done"
+                    },
+                );
+                let mut pop = PopActivity::alert(
+                    format!("codex.done.{}", s.id),
+                    "codex",
+                    Duration::from_secs(5),
+                );
+                pop.caption = Some("Codex".into());
+                pop.title = if s.project.is_empty() {
+                    status_label
+                } else {
+                    format!("{} · {status_label}", s.project)
+                };
+                pop.subtitle = s.summary.clone();
+                pop.icon = Some("sparkles".into());
+                pop.color = Some(if failed { RED } else { GREEN }.into());
+                pop.priority = 70;
+                activities.upsert(pop);
+            }
+        }
+        initial = false;
+
         let state = CodexState {
             available: home.is_dir(),
             model: sessions
@@ -201,29 +254,37 @@ fn read_new_lines(
     let Ok(mut file) = File::open(path) else {
         return;
     };
-    if file.seek(SeekFrom::Start(st.offset)).is_err() {
-        return;
-    }
     const MAX_READ_BYTES: u64 = 16 * 1024 * 1024;
-    let mut buf = Vec::new();
-    if (&mut file)
-        .take(MAX_READ_BYTES)
-        .read_to_end(&mut buf)
-        .is_err()
-    {
-        return;
-    }
-    // Only consume complete lines; a partially written one is read next time.
-    let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
-        return;
-    };
-    st.offset += last_nl as u64 + 1;
-
-    for line in buf[..last_nl].split(|&b| b == b'\n') {
-        let Ok(v) = serde_json::from_slice::<Value>(line) else {
-            continue;
+    loop {
+        if file.seek(SeekFrom::Start(st.offset)).is_err() {
+            return;
+        }
+        let mut buf = Vec::new();
+        if (&mut file)
+            .take(MAX_READ_BYTES)
+            .read_to_end(&mut buf)
+            .is_err()
+        {
+            return;
+        }
+        if buf.is_empty() {
+            break;
+        }
+        // Only consume complete lines; a partially written one is read next time.
+        let Some(last_nl) = buf.iter().rposition(|&b| b == b'\n') else {
+            return;
         };
-        process_line(&v, st, totals, limits);
+        st.offset += last_nl as u64 + 1;
+
+        for line in buf[..last_nl].split(|&b| b == b'\n') {
+            let Ok(v) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            process_line(&v, st, totals, limits);
+        }
+        if (buf.len() as u64) < MAX_READ_BYTES {
+            break;
+        }
     }
 }
 

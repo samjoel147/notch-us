@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "../../../core/cn";
+import { useT } from "../../../core/i18n";
 import type { LyricLine } from "../hooks/useLyrics";
 import { musicAction } from "../hooks/useMusic";
 import { useMusicTheme } from "../themes/theme.provider";
 
 interface SonoraLyricsStageProps {
 	lines: LyricLine[];
+	plainLyrics?: string;
 	activeIndex: number;
 	canSeek: boolean;
 	cinematic?: boolean;
@@ -16,16 +18,39 @@ interface SonoraLyricsStageProps {
  * Keeps previous, active, and upcoming lines in view with palette-matched glow,
  * and allows clicking any line to seek directly to its timestamp.
  */
-export function SonoraLyricsStage({ lines, activeIndex, canSeek, cinematic = false }: SonoraLyricsStageProps) {
+export function SonoraLyricsStage({
+	lines,
+	plainLyrics,
+	activeIndex,
+	canSeek,
+	cinematic = false,
+}: SonoraLyricsStageProps) {
+	const t = useT();
 	const theme = useMusicTheme();
 
-	if (!lines.length) return null;
+	if (!lines.length && plainLyrics) {
+		return (
+			<div className="flex flex-col gap-0.5 select-none overflow-hidden" data-no-drag>
+				<span className="text-[9.5px] font-semibold uppercase tracking-wider text-text-faint">
+					{t("music.lyrics.plain")}
+				</span>
+				<div className="max-h-11 overflow-y-auto pr-1 text-[11.5px]/[1.35] font-medium text-text-dim whitespace-pre-line [scrollbar-width:none]">
+					{plainLyrics}
+				</div>
+			</div>
+		);
+	}
 
+	if (!lines.length) {
+		return <div className="text-[11.5px] font-medium text-text-dim">{t("music.lyrics.unavailable")}</div>;
+	}
+
+	const isPreStart = activeIndex < 0;
 	const idx = activeIndex >= 0 ? activeIndex : 0;
-	const prev = idx > 0 ? lines[idx - 1] : null;
-	const current = lines[idx] ?? null;
-	const next = idx + 1 < lines.length ? lines[idx + 1] : null;
-	const afterNext = cinematic && idx + 2 < lines.length ? lines[idx + 2] : null;
+	const prev = !isPreStart && idx > 0 ? lines[idx - 1] : null;
+	const current = !isPreStart ? (lines[idx] ?? null) : null;
+	const next = isPreStart ? (lines[0] ?? null) : idx + 1 < lines.length ? lines[idx + 1] : null;
+	const afterNext = isPreStart ? (lines[1] ?? null) : cinematic && idx + 2 < lines.length ? lines[idx + 2] : null;
 
 	const seekTo = (timeMs: number) => {
 		if (!canSeek) return;

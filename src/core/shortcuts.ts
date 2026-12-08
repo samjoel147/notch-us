@@ -4,7 +4,7 @@
  * default, an empty string turns it off.
  */
 import { useProvider } from "./bridge";
-import { getPlugins, pluginKey, pluginShortcutId } from "./plugins/store";
+import { getPlugins, isRunnable, pluginKey, pluginShortcutId } from "./plugins/store";
 import type { SettingDef } from "./settings";
 
 export const SHORTCUTS_PROVIDER = "shortcuts";
@@ -24,7 +24,7 @@ export type ShortcutsState = Partial<Record<string, ShortcutStatus>>;
 const BUILTIN_SHORTCUTS: Record<string, SettingDef<string | null> & { fallback: string }> = {
 	ask: { key: "shortcut.ask", label: "shortcuts.ask", default: null, fallback: "Ctrl+Alt+Space" },
 	find: { key: "shortcut.find", label: "shortcuts.find", default: null, fallback: "Ctrl+Alt+F" },
-	mute: { key: "shortcut.mute", label: "shortcuts.mute", default: null, fallback: "Ctrl+M" },
+	mute: { key: "shortcut.mute", label: "shortcuts.mute", default: null, fallback: "Ctrl+Alt+M" },
 };
 
 export function shortcutSetting(id: ShortcutId): SettingDef<string | null> & { fallback: string } {
@@ -56,14 +56,30 @@ export const moduleShortcutId = (module: { id: string; shortcut?: ShortcutId }):
 	module.shortcut ?? `module:${module.id}`;
 
 export function shortcutStateIds(values: Record<string, unknown>): string[] {
+	const runnablePluginIds = new Set(
+		getPlugins()
+			.filter((p) => isRunnable(p, values))
+			.map((p) => p.id),
+	);
 	return [
 		"ask",
 		"find",
 		"mute",
 		...Object.keys(values)
-			.filter((key) => key.startsWith("shortcut.module."))
+			.filter((key) => {
+				if (!key.startsWith("shortcut.module.")) return false;
+				const moduleId = key.slice(16);
+				if (values[`module.${moduleId}.enabled`] === false) return false;
+				if (moduleId.startsWith("plugin:")) {
+					const pluginId = moduleId.slice(7).split(":")[0] ?? "";
+					if (!pluginId || !runnablePluginIds.has(pluginId)) return false;
+				}
+				return true;
+			})
 			.map((key) => `module:${key.slice(16)}`),
-		...getPlugins().flatMap((p) => (p.manifest?.shortcuts ?? []).map((s) => pluginShortcutId(p.id, s.id))),
+		...getPlugins()
+			.filter((p) => isRunnable(p, values))
+			.flatMap((p) => (p.manifest?.shortcuts ?? []).map((s) => pluginShortcutId(p.id, s.id))),
 	];
 }
 

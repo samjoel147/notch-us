@@ -195,6 +195,9 @@ impl Manifest {
         for shortcut in &self.shortcuts {
             check_id("shortcut id", &shortcut.id, 1, 32)?;
             check_text("shortcut label", &shortcut.label)?;
+            if let Some(default) = &shortcut.default {
+                check_shortcut_default(default)?;
+            }
         }
 
         for permission in &self.permissions {
@@ -221,9 +224,29 @@ impl SettingDef {
     fn validate(&self) -> Result<(), String> {
         let ok = match self.kind {
             SettingType::Boolean => self.default.is_boolean(),
-            SettingType::Number => self.default.as_f64().is_some_and(|n| {
-                self.min.is_none_or(|min| n >= min) && self.max.is_none_or(|max| n <= max)
-            }),
+            SettingType::Number => {
+                if self.min.is_some_and(|m| !m.is_finite())
+                    || self.max.is_some_and(|m| !m.is_finite())
+                {
+                    return Err(format!("setting '{}': min/max must be finite", self.key));
+                }
+                if let (Some(min), Some(max)) = (self.min, self.max)
+                    && min > max
+                {
+                    return Err(format!("setting '{}': min exceeds max", self.key));
+                }
+                if self.step.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+                    return Err(format!(
+                        "setting '{}': step must be a positive finite number",
+                        self.key
+                    ));
+                }
+                self.default.as_f64().is_some_and(|n| {
+                    n.is_finite()
+                        && self.min.is_none_or(|min| n >= min)
+                        && self.max.is_none_or(|max| n <= max)
+                })
+            }
             SettingType::String => self.default.is_string(),
             SettingType::Select => {
                 !self.options.is_empty()
@@ -242,6 +265,37 @@ impl SettingDef {
             ))
         }
     }
+}
+
+fn check_shortcut_default(s: &str) -> Result<(), String> {
+    if s.chars().any(char::is_control) {
+        return Err(format!("shortcut default '{s}': control characters"));
+    }
+    let parts: Vec<&str> = s.split('+').collect();
+    if parts.iter().any(|p| p.is_empty() || p.trim() != *p) {
+        return Err(format!("shortcut default '{s}': invalid syntax"));
+    }
+    let (mods, key_slice) = parts.split_at(parts.len() - 1);
+    let key = key_slice[0];
+    let mut seen = std::collections::HashSet::new();
+    for m in mods {
+        if !matches!(*m, "Ctrl" | "Alt" | "Shift" | "Super") {
+            return Err(format!("shortcut default '{s}': invalid modifier '{m}'"));
+        }
+        if !seen.insert(*m) {
+            return Err(format!("shortcut default '{s}': duplicate modifier '{m}'"));
+        }
+    }
+    let is_fn_key = key
+        .strip_prefix('F')
+        .and_then(|n| n.parse::<u8>().ok())
+        .is_some_and(|n| (1..=24).contains(&n));
+    if mods.is_empty() && !is_fn_key {
+        return Err(format!("shortcut default '{s}': needs a modifier"));
+    }
+    s.parse::<tauri_plugin_global_shortcut::Shortcut>()
+        .map_err(|_| format!("shortcut default '{s}': unknown key"))?;
+    Ok(())
 }
 
 /// `[a-z0-9-]`, no leading/trailing dash: safe in setting keys, URLs and paths.
@@ -266,8 +320,8 @@ fn check_id(what: &str, id: &str, min: usize, max: usize) -> Result<(), String> 
 }
 
 fn check_text(what: &str, text: &str) -> Result<(), String> {
-    if text.trim().is_empty() || text.len() > 200 {
-        Err(format!("{what}: empty or too long"))
+    if text.trim().is_empty() || text.len() > 200 || text.chars().any(char::is_control) {
+        Err(format!("{what}: empty, control chars, or too long"))
     } else {
         Ok(())
     }
@@ -499,5 +553,32 @@ mod tests {
         assert!(!is_newer("1.0", "0.9.0"));
         assert!(Version::parse("1.0.0-").is_none());
         assert!(Version::parse("01.a.0").is_none());
+    }
+
+    #[test]
+    fn validates_step_and_shortcut_defaults() {
+        let mut m = minimal();
+        m["settings"] = serde_json::json!([
+            { "key": "work", "type": "number", "label": "l", "default": 25, "min": 1, "max": 120, "step": 5 },
+        ]);
+        m["shortcuts"] = serde_json::json!([
+            { "id": "toggle", "label": "l", "default": "Ctrl+Alt+P" },
+            { "id": "fn", "label": "l", "default": "F8" },
+        ]);
+        assert!(parse(m.clone()).is_ok());
+
+        for bad_step in [0.0, -1.0] {
+            let mut bad = m.clone();
+            bad["settings"][0]["step"] = bad_step.into();
+            assert!(parse(bad).is_err());
+        }
+        for bad_shortcut in ["", "A", "Meta+A", "Ctrl+Ctrl+A", "Ctrl+", "Ctrl+BogusKey"] {
+            let mut bad = m.clone();
+            bad["shortcuts"][0]["default"] = bad_shortcut.into();
+            assert!(parse(bad).is_err(), "{bad_shortcut}");
+        }
+        let mut bad_text = minimal();
+        bad_text["name"] = "hello\nworld".into();
+        assert!(parse(bad_text).is_err());
     }
 }

@@ -8,6 +8,8 @@ import { useIsland } from "../../../core/island";
 import { useShortcutKeys } from "../../../core/shortcuts";
 import { FIND_PROVIDER, FIND_YELLOW, type FindState, focusRequest } from "../store";
 
+let pendingClear: Promise<unknown> = Promise.resolve();
+
 /** Typing highlights the matches on the screen; Enter takes the mouse to the next one. */
 export function FindPanel({ state }: { state: FindState | undefined }) {
 	const t = useT();
@@ -16,13 +18,19 @@ export function FindPanel({ state }: { state: FindState | undefined }) {
 	const focusPending = focusRequest.use();
 	const [query, setQuery] = useState("");
 	const input = useRef<HTMLInputElement>(null);
+	const scannedThisOpen = useRef(false);
 	const scanning = !!state?.scanning;
+
+	function clearSearch() {
+		scannedThisOpen.current = false;
+		pendingClear = providerAction(FIND_PROVIDER, "clear").catch(() => {});
+	}
 
 	// Leaving the page ends the search: the highlights go away.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: unmount only
 	useEffect(
 		() => () => {
-			providerAction(FIND_PROVIDER, "clear");
+			clearSearch();
 			island.keepOpen(false, "find");
 		},
 		[],
@@ -48,7 +56,8 @@ export function FindPanel({ state }: { state: FindState | undefined }) {
 		window.setTimeout(() => input.current?.focus(), 30);
 	}
 
-	function scan() {
+	async function scan() {
+		await pendingClear;
 		providerAction(FIND_PROVIDER, "scan");
 	}
 
@@ -56,7 +65,10 @@ export function FindPanel({ state }: { state: FindState | undefined }) {
 		island.keepOpen(true, "find");
 		// The search starts: the screen is read as it is now, once. Coming back
 		// to the field (Alt+Tab) keeps what was read; ↻ reads it again.
-		if (!state?.scanned && !scanning && !state?.error) scan();
+		if ((!scannedThisOpen.current || !state?.scanned) && !scanning && !state?.error) {
+			scannedThisOpen.current = true;
+			scan();
+		}
 	}
 
 	function step(action: "next" | "prev") {
@@ -70,7 +82,7 @@ export function FindPanel({ state }: { state: FindState | undefined }) {
 		} else if (e.key === "Escape") {
 			e.preventDefault();
 			// Right away, not once the page has animated out.
-			providerAction(FIND_PROVIDER, "clear");
+			clearSearch();
 			input.current?.blur();
 			command("restore_focus");
 			island.collapse();

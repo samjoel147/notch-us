@@ -2,8 +2,15 @@ import { useEffect, useState } from "react";
 import { command, isTauri } from "./bridge";
 import type { GlassLevel } from "./settings";
 
-/** The island's fill while the glass is on: dark enough to read, clear enough to see the blur. */
-const GLASS_TINT = "rgb(0 0 0 / 0.55)";
+/** Translucent fills while native DWM glass is active, preserving each theme's hue. */
+const THEME_GLASS_TINTS: Record<string, string> = {
+	light: "rgb(255 255 255 / 0.72)",
+	cyberpunk: "rgb(5 5 10 / 0.62)",
+	midnight: "rgb(7 11 24 / 0.62)",
+	sunset: "rgb(20 10 8 / 0.62)",
+	aurora: "rgb(4 15 11 / 0.62)",
+};
+const DEFAULT_GLASS_TINT = "rgb(0 0 0 / 0.55)";
 
 /** Unchanged frames before the outline is measured less often. */
 const IDLE_AFTER = 10;
@@ -23,7 +30,16 @@ interface GlassShape {
 
 const round = (v: number) => Math.round(v * 1000) / 1000;
 
+function isTransparentChain(el: HTMLElement): boolean {
+	for (let cur: HTMLElement | null = el; cur && cur !== document.body; cur = cur.parentElement) {
+		const s = getComputedStyle(cur);
+		if (s.opacity === "0" || s.visibility === "hidden" || s.display === "none") return true;
+	}
+	return false;
+}
+
 function measure(el: HTMLElement): GlassShape | undefined {
+	if (isTransparentChain(el)) return undefined;
 	const style = getComputedStyle(el);
 	// Fractional while springs run (`offsetWidth` rounds); border-box, like the probes' 100%.
 	const width = Number.parseFloat(style.width) || el.offsetWidth;
@@ -77,7 +93,17 @@ export function useGlassSupported() {
  */
 export function useGlass(level: GlassLevel) {
 	// Without the glass (Windows 10) the island stays solid, whatever is saved.
-	const enabled = useGlassSupported() && level !== "off";
+	const supported = useGlassSupported();
+	const enabled = supported && level !== "off";
+
+	useEffect(() => {
+		const root = document.documentElement;
+		root.dataset.glassSupported = supported ? "true" : "false";
+		root.dataset.glassActive = enabled ? "true" : "false";
+		return () => {
+			root.dataset.glassActive = "false";
+		};
+	}, [supported, enabled]);
 
 	// How much blur the backend adds on top of the system's.
 	useEffect(() => {
@@ -87,9 +113,10 @@ export function useGlass(level: GlassLevel) {
 	useEffect(() => {
 		const root = document.documentElement;
 		const syncTint = () => {
-			// Only apply a dark fallback tint for non-glass dark themes when native glass is enabled
-			if (enabled && root.dataset.glassTheme !== "true" && root.dataset.light !== "true") {
-				root.style.setProperty("--island", GLASS_TINT);
+			const theme = root.dataset.theme ?? "";
+			// When native glass is active on a non-glass theme, swap its opaque fill for a matching translucent tint.
+			if (enabled && root.dataset.glassTheme !== "true") {
+				root.style.setProperty("--island", THEME_GLASS_TINTS[theme] ?? DEFAULT_GLASS_TINT);
 			} else {
 				root.style.removeProperty("--island");
 			}
@@ -105,9 +132,9 @@ export function useGlass(level: GlassLevel) {
 
 		let raf = 0;
 		let last = "";
-		let frame = 0;
 		/** Frames in a row the outline didn't change. */
 		let still = 0;
+		let disposed = false;
 		const send = (shapes: GlassShape[]) => {
 			const key = JSON.stringify(shapes);
 			if (key === last) {
@@ -119,11 +146,16 @@ export function useGlass(level: GlassLevel) {
 			command("set_glass_shapes", { shapes });
 		};
 
+		let cleanupWake: (() => void) | undefined;
 		if (enabled) {
+			const wake = () => {
+				if (disposed || document.hidden) return;
+				still = 0;
+				if (!raf) raf = requestAnimationFrame(tick);
+			};
 			const tick = () => {
-				raf = requestAnimationFrame(tick);
-				// At rest, every other frame is enough: a spring that starts is caught a frame late at most.
-				if (still > IDLE_AFTER && frame++ % 2) return;
+				raf = 0;
+				if (disposed || document.hidden) return;
 				const shapes: GlassShape[] = [];
 				for (const el of document.querySelectorAll<HTMLElement>("[data-glass]")) {
 					if (el.closest("[data-glass-off]")) continue;
@@ -131,11 +163,37 @@ export function useGlass(level: GlassLevel) {
 					if (shape) shapes.push(shape);
 				}
 				send(shapes);
+				if (still <= IDLE_AFTER) {
+					raf = requestAnimationFrame(tick);
+				}
+			};
+			const mo = new MutationObserver(wake);
+			mo.observe(document.body, {
+				childList: true,
+				subtree: true,
+				attributes: true,
+				attributeFilter: ["style", "class", "data-glass-off"],
+			});
+			const ro = new ResizeObserver(wake);
+			ro.observe(document.body);
+			window.addEventListener("pointerenter", wake, { passive: true });
+			window.addEventListener("pointerdown", wake, { passive: true });
+			window.addEventListener("wheel", wake, { passive: true });
+			document.addEventListener("visibilitychange", wake);
+			cleanupWake = () => {
+				mo.disconnect();
+				ro.disconnect();
+				window.removeEventListener("pointerenter", wake);
+				window.removeEventListener("pointerdown", wake);
+				window.removeEventListener("wheel", wake);
+				document.removeEventListener("visibilitychange", wake);
 			};
 			raf = requestAnimationFrame(tick);
 		}
 		return () => {
+			disposed = true;
 			observer.disconnect();
+			cleanupWake?.();
 			cancelAnimationFrame(raf);
 			if (root.dataset.glassTheme !== "true") {
 				root.style.removeProperty("--island");

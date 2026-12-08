@@ -6,6 +6,7 @@ import { Row } from "../../../components/ui/card";
 import { Input, NumberField, Select } from "../../../components/ui/form";
 import { Chip } from "../../../components/ui/text";
 import { matchLocale, type Translate, useLocale, useT } from "../../../core/i18n";
+import { snapNumberSetting } from "../../../core/plugins/host";
 import { pluginKey, pluginSettingKey } from "../../../core/plugins/store";
 import type { LocalizedText, PluginSettingDef } from "../../../core/plugins/types";
 import { readSetting, setSetting } from "../../../core/settings";
@@ -230,17 +231,22 @@ function NumberSetting({
 	useEffect(() => setText(String(value)), [value]);
 	const commit = () => {
 		const n = Number(text);
-		const ok = text.trim() !== "" && Number.isFinite(n) && (def.min ?? n) <= n && n <= (def.max ?? n);
-		if (ok) onChange(n);
-		else setText(String(value));
+		const snapped = text.trim() === "" ? null : snapNumberSetting(def, n);
+		if (snapped !== null) {
+			setText(String(snapped));
+			onChange(snapped);
+		} else {
+			setText(String(value));
+		}
 	};
+	const step = typeof def.step === "number" && Number.isFinite(def.step) && def.step > 0 ? def.step : 1;
 	return (
 		<NumberField
 			unit={unit}
 			value={text}
 			min={def.min}
 			max={def.max}
-			step={def.step ?? 1}
+			step={step}
 			onChange={(e) => setText(e.target.value)}
 			onBlur={commit}
 			onKeyDown={(e) => e.key === "Enter" && commit()}

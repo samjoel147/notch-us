@@ -1,8 +1,16 @@
+import { useEffect } from "react";
 import { Collapsible } from "../../../../components/ui/card";
+import { useSettings } from "../../../../core/settings";
+import { migrateLegacyAgentSettings } from "../../settings";
 import type { AgentDefinition } from "../types";
 
 /** Each agent's settings folded under its own name. */
 export function AgentsSettings({ agents }: { agents: AgentDefinition[] }) {
+	const values = useSettings();
+	useEffect(() => {
+		migrateLegacyAgentSettings(values);
+	}, [values]);
+
 	return (
 		<>
 			{agents.map(

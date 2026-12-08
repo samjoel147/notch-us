@@ -31,14 +31,27 @@ export function MusicVisualizer({ playing, color, height = 16, barWidth = 2.5, c
 	});
 
 	useEffect(() => {
+		const activeCount = visualizerStyle === "minimal" ? 3 : WEIGHTS.length;
+		bars.current.length = activeCount;
+
 		let raf = 0;
 		let t = 0;
 		let peak = 0.05;
 		let avg = 0;
-		const current = WEIGHTS.map(() => FLOOR);
+		let lastDrawAt = 0;
+		let disposed = false;
+		const current = WEIGHTS.slice(0, activeCount).map(() => FLOOR);
 
 		const loop = () => {
-			t += 1;
+			raf = 0;
+			if (disposed || document.hidden) return;
+			const nowPerf = performance.now();
+			if (nowPerf - lastDrawAt < 30) {
+				raf = requestAnimationFrame(loop);
+				return;
+			}
+			lastDrawAt = nowPerf;
+			t += 2;
 
 			// Mode A: actual audio level from SMTC/Windows
 			const hasActiveLevel = Date.now() - lastLevelTime.current < 250;
@@ -59,7 +72,8 @@ export function MusicVisualizer({ playing, color, height = 16, barWidth = 2.5, c
 			}
 
 			let allResting = !playing;
-			current.forEach((v, i) => {
+			for (let i = 0; i < activeCount; i++) {
+				const v = current[i];
 				let goal: number;
 				if (visualizerStyle === "wave") {
 					const wave = 0.5 + 0.5 * Math.sin(t * 0.14 + i * 0.9);
@@ -92,7 +106,7 @@ export function MusicVisualizer({ playing, color, height = 16, barWidth = 2.5, c
 						el.style.opacity = playing ? "1" : "0.35";
 					}
 				}
-			});
+			}
 
 			if (!playing && allResting) {
 				return;
@@ -100,8 +114,19 @@ export function MusicVisualizer({ playing, color, height = 16, barWidth = 2.5, c
 			raf = requestAnimationFrame(loop);
 		};
 
+		const onVisibility = () => {
+			if (!disposed && !document.hidden && !raf) {
+				raf = requestAnimationFrame(loop);
+			}
+		};
+		document.addEventListener("visibilitychange", onVisibility);
+
 		raf = requestAnimationFrame(loop);
-		return () => cancelAnimationFrame(raf);
+		return () => {
+			disposed = true;
+			document.removeEventListener("visibilitychange", onVisibility);
+			cancelAnimationFrame(raf);
+		};
 	}, [playing, visualizerStyle]);
 
 	if (visualizerStyle === "minimal") {

@@ -117,21 +117,135 @@ pub fn read(shots: &[Shot]) -> Result<Vec<Line>, &'static str> {
                 }
             }
         }
-        // Tiles break the order: top to bottom, then left to right.
+        // Tiles break the order: top to bottom, then left to right, and split
+        // lines across tile seams must be stitched back together.
         if rows.len() * columns.len() > 1 {
-            lines[start..].sort_by_key(|l| {
-                let first = l.words[0].rect;
-                (
-                    ((first.y + first.h / 2.0) / ROW).round() as i64,
-                    first.x as i64,
-                )
-            });
+            let monitor_lines = lines.split_off(start);
+            lines.extend(merge_tile_lines(monitor_lines));
         }
     }
     if tried == 0 || failed == tried {
         return Err("failed");
     }
     Ok(lines)
+}
+
+fn line_metrics(line: &Line) -> (f64, f64, f64, f64, f64) {
+    let min_x = line.words.iter().map(|w| w.rect.x).fold(f64::INFINITY, f64::min);
+    let max_x = line
+        .words
+        .iter()
+        .map(|w| w.rect.x + w.rect.w)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let min_y = line.words.iter().map(|w| w.rect.y).fold(f64::INFINITY, f64::min);
+    let max_y = line
+        .words
+        .iter()
+        .map(|w| w.rect.y + w.rect.h)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mid_y = (min_y + max_y) / 2.0;
+    (min_x, max_x, min_y, max_y, mid_y)
+}
+
+fn merge_tile_lines(mut lines: Vec<Line>) -> Vec<Line> {
+    struct MergedLine {
+        line: Line,
+        metrics: (f64, f64, f64, f64, f64),
+    }
+
+    lines.retain(|l| !l.words.is_empty());
+    let mut prepared: Vec<MergedLine> = lines
+        .into_iter()
+        .map(|mut line| {
+            line.words.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+            let metrics = line_metrics(&line);
+            MergedLine { line, metrics }
+        })
+        .collect();
+    // Sort left-to-right first so horizontal segments on the same row are never
+    // separated by quantization boundaries or far-right columns before merging.
+    prepared.sort_by(|a, b| {
+        a.line
+            .monitor
+            .cmp(&b.line.monitor)
+            .then_with(|| a.metrics.0.total_cmp(&b.metrics.0))
+            .then_with(|| a.metrics.4.total_cmp(&b.metrics.4))
+    });
+
+    let mut merged: Vec<MergedLine> = Vec::with_capacity(prepared.len());
+    for item in prepared {
+        let (c_min_x, _c_max_x, c_min_y, c_max_y, c_mid_y) = item.metrics;
+        let target_idx = merged
+            .iter()
+            .enumerate()
+            .filter(|(_, prev)| {
+                if prev.line.monitor != item.line.monitor {
+                    return false;
+                }
+                let (p_min_x, p_max_x, p_min_y, p_max_y, p_mid_y) = prev.metrics;
+                let same_row = (p_mid_y - c_mid_y).abs() <= ROW
+                    && p_max_y.min(c_max_y) > p_min_y.max(c_min_y);
+                let line_h = (p_max_y - p_min_y).max(c_max_y - c_min_y).max(12.0);
+                let gap = c_min_x - p_max_x;
+                let adjacent = c_min_x >= p_min_x && gap >= -8.0 && gap <= line_h * 3.0;
+                same_row && adjacent
+            })
+            .min_by(|(_, a), (_, b)| {
+                (a.metrics.4 - c_mid_y)
+                    .abs()
+                    .total_cmp(&(b.metrics.4 - c_mid_y).abs())
+                    .then_with(|| {
+                        (c_min_x - a.metrics.1)
+                            .abs()
+                            .total_cmp(&(c_min_x - b.metrics.1).abs())
+                    })
+            })
+            .map(|(idx, _)| idx);
+
+        if let Some(idx) = target_idx {
+            let prev = &mut merged[idx];
+            prev.line.words.extend(item.line.words);
+            prev.line
+                .words
+                .sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+            prev.metrics = line_metrics(&prev.line);
+        } else {
+            merged.push(item);
+        }
+    }
+
+    // Restore reading order: top-to-bottom, and left-to-right within each row.
+    merged.sort_by(|a, b| {
+        a.line
+            .monitor
+            .cmp(&b.line.monitor)
+            .then_with(|| a.metrics.4.total_cmp(&b.metrics.4))
+            .then_with(|| a.metrics.0.total_cmp(&b.metrics.0))
+    });
+    let mut i = 0;
+    while i < merged.len() {
+        let monitor = merged[i].line.monitor;
+        let anchor_min_y = merged[i].metrics.2;
+        let anchor_max_y = merged[i].metrics.3;
+        let anchor_mid_y = merged[i].metrics.4;
+        let mut end = i + 1;
+        while end < merged.len() {
+            let cand = &merged[end];
+            if cand.line.monitor != monitor {
+                break;
+            }
+            let same_row = (anchor_mid_y - cand.metrics.4).abs() <= ROW
+                && anchor_max_y.min(cand.metrics.3) > anchor_min_y.max(cand.metrics.2);
+            if !same_row {
+                break;
+            }
+            end += 1;
+        }
+        merged[i..end].sort_by(|a, b| a.metrics.0.total_cmp(&b.metrics.0));
+        i = end;
+    }
+
+    merged.into_iter().map(|m| m.line).collect()
 }
 
 fn read_tile(
@@ -218,5 +332,146 @@ mod tests {
             assert_eq!(pair[0].keep_to, pair[1].keep_from);
         }
         assert_eq!(t.last().map(|l| l.start + l.size), Some(7680));
+    }
+
+    #[test]
+    fn merges_lines_split_across_horizontal_tile_seam() {
+        let left = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "Hello".into(),
+                rect: Rect {
+                    x: 1200.0,
+                    y: 100.0,
+                    w: 50.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let right = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "World".into(),
+                rect: Rect {
+                    x: 1262.0,
+                    y: 101.0,
+                    w: 55.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let far_column = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "Sidebar".into(),
+                rect: Rect {
+                    x: 2000.0,
+                    y: 100.0,
+                    w: 60.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let merged = merge_tile_lines(vec![right, far_column, left]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].words.len(), 2);
+        assert_eq!(merged[0].words[0].text, "Hello");
+        assert_eq!(merged[0].words[1].text, "World");
+        assert_eq!(merged[1].words[0].text, "Sidebar");
+    }
+
+    #[test]
+    fn merges_lines_across_quantization_boundary_without_sidebar_interleaving() {
+        // mid_y = 17.8 (quantized row 1) vs 18.2 (quantized row 2) with Sidebar at 17.5.
+        let hello = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "Hello".into(),
+                rect: Rect {
+                    x: 10.0,
+                    y: 7.8,
+                    w: 50.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let world = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "World".into(),
+                rect: Rect {
+                    x: 65.0,
+                    y: 8.2,
+                    w: 55.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let sidebar = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "Sidebar".into(),
+                rect: Rect {
+                    x: 2000.0,
+                    y: 7.5,
+                    w: 100.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let merged = merge_tile_lines(vec![sidebar, world, hello]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].words.len(), 2);
+        assert_eq!(merged[0].words[0].text, "Hello");
+        assert_eq!(merged[0].words[1].text, "World");
+        assert_eq!(merged[1].words.len(), 1);
+        assert_eq!(merged[1].words[0].text, "Sidebar");
+    }
+
+    #[test]
+    fn merges_lines_even_when_right_half_has_smaller_mid_y_and_sidebar_interleaves() {
+        let hello = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "Hello".into(),
+                rect: Rect {
+                    x: 10.0,
+                    y: 8.2,
+                    w: 50.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let world = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "World".into(),
+                rect: Rect {
+                    x: 65.0,
+                    y: 7.8,
+                    w: 55.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let sidebar = Line {
+            monitor: 0,
+            words: vec![Word {
+                text: "Sidebar".into(),
+                rect: Rect {
+                    x: 2000.0,
+                    y: 8.0,
+                    w: 100.0,
+                    h: 20.0,
+                },
+            }],
+        };
+        let merged = merge_tile_lines(vec![world, sidebar, hello]);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].words.len(), 2);
+        assert_eq!(merged[0].words[0].text, "Hello");
+        assert_eq!(merged[0].words[1].text, "World");
+        assert_eq!(merged[1].words.len(), 1);
+        assert_eq!(merged[1].words[0].text, "Sidebar");
     }
 }

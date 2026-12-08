@@ -1,3 +1,4 @@
+import type { MusicState } from "../hooks/useMusic";
 import type { UniversalMediaState } from "../providers/types";
 
 interface SessionRecord {
@@ -7,6 +8,7 @@ interface SessionRecord {
 }
 
 const MAX_SESSIONS = 32;
+const GRACE_MS = 15_000;
 const sessions = new Map<string, SessionRecord>();
 let activeSessionId: string | null = null;
 let lastSwitchTime = 0;
@@ -34,6 +36,14 @@ export function recordInteraction(sessionId: string): void {
 	}
 }
 
+export function getSessionGraceRemainingMs(current: UniversalMediaState | null, isPinned = false): number {
+	if (!current || isPinned || current.playback.status === "playing") return 0;
+	if (!activeSessionId || activeSessionId === current.sessionId) return 0;
+	const rec = sessions.get(activeSessionId);
+	if (!rec) return 0;
+	return Math.max(0, GRACE_MS - (Date.now() - rec.lastActiveTime));
+}
+
 export function selectActiveSession(current: UniversalMediaState | null, isPinned = false): UniversalMediaState | null {
 	if (!current) return null;
 
@@ -59,11 +69,34 @@ export function selectActiveSession(current: UniversalMediaState | null, isPinne
 	// If paused and a different session was active recently, keep it within grace period.
 	if (activeSessionId && activeSessionId !== current.sessionId) {
 		const rec = sessions.get(activeSessionId);
-		if (rec && now - rec.lastActiveTime < 15_000) {
+		if (rec && now - rec.lastActiveTime < GRACE_MS) {
 			return rec.state;
 		}
 	}
 
 	activeSessionId = current.sessionId;
 	return current;
+}
+
+/** Projects a retained/selected `UniversalMediaState` back onto `MusicState` so lyrics, compact, and video stay in sync. */
+export function resolveMusicStateForSession(music: MusicState, session: UniversalMediaState): MusicState {
+	if (`${music.appId}|${music.title}|${music.artist}` === session.sessionId) {
+		return music;
+	}
+	return {
+		...music,
+		playing: session.playback.status === "playing",
+		title: session.metadata.title,
+		artist: session.metadata.artist ?? "",
+		album: session.metadata.album ?? "",
+		appId: session.source.applicationId ?? music.appId,
+		appName: session.source.applicationName ?? music.appName,
+		positionMs: session.playback.position,
+		positionAt: Date.now(),
+		durationMs: session.playback.duration ?? 0,
+		thumbnail: session.metadata.artwork ?? music.thumbnail,
+		canNext: session.capabilities.canSkipNext,
+		canPrevious: session.capabilities.canSkipPrevious,
+		youtubeId: null,
+	};
 }

@@ -91,6 +91,24 @@ pub fn set(app: &AppHandle, key: &str, value: Value) {
     }
 }
 
+/// Remove every setting key matching `pred`, persisting and broadcasting if any changed.
+pub fn remove_matching<F: Fn(&str) -> bool>(app: &AppHandle, pred: F) {
+    let Some(settings) = app.try_state::<Settings>() else {
+        return;
+    };
+    let snapshot = {
+        let mut data = settings.data.lock().unwrap_or_else(|e| e.into_inner());
+        let before = data.len();
+        data.retain(|k, _| !pred(k));
+        if data.len() == before {
+            return;
+        }
+        settings.save(&data);
+        data.clone()
+    };
+    let _ = app.emit(CHANGED_EVENT, snapshot);
+}
+
 #[tauri::command]
 pub fn open_settings(app: AppHandle) -> Result<(), String> {
     open(&app).map_err(|e| e.to_string())
@@ -180,11 +198,20 @@ pub fn open_url(url: &str) {
 }
 
 #[tauri::command]
-pub fn get_autostart(app: AppHandle) -> bool {
-    crate::autostart::is_enabled(&app)
+pub async fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || crate::autostart::is_enabled(&app))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
-    crate::autostart::set(&app, enabled)
+pub async fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
+    let actual = tauri::async_runtime::spawn_blocking({
+        let app = app.clone();
+        move || crate::autostart::set(&app, enabled)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    crate::tray::sync_autostart(&app, actual);
+    Ok(actual)
 }

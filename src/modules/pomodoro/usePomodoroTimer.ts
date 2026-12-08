@@ -1,77 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { playSoundEffect } from "../../core/sound";
+import {
+	computeNextPhase,
+	type DailyRounds,
+	loadSavedRounds,
+	MINUTE_MS as MINUTE,
+	type PhaseState,
+	pauseAllPhases,
+	saveRounds,
+	todayKey,
+} from "./timer";
 import type { PomodoroPhase, PomodoroTimer } from "./types";
-
-const MINUTE = 60_000;
-const STORAGE_KEY = "island-pomodoro-rounds";
-
-interface PhaseState {
-	remaining: number;
-	total: number;
-	endsAt: number | null;
-	running: boolean;
-	done: boolean;
-	doneAt: number | null;
-}
-
-function todayKey(): string {
-	return new Date().toDateString();
-}
-
-function loadSavedRounds(): number {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return 0;
-		const parsed = JSON.parse(raw) as { date: string; rounds: number };
-		return parsed.date === todayKey() ? parsed.rounds : 0;
-	} catch {
-		return 0;
-	}
-}
-
-function saveRounds(rounds: number) {
-	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify({ date: todayKey(), rounds }));
-	} catch {
-		// Ignore storage errors in private browsing/sandboxes
-	}
-}
-
-function playChime() {
-	try {
-		const AudioCtx = window.AudioContext || window.webkitAudioContext;
-		if (!AudioCtx) return;
-		const ctx = new AudioCtx();
-		const now = ctx.currentTime;
-
-		const osc1 = ctx.createOscillator();
-		const osc2 = ctx.createOscillator();
-		const gain = ctx.createGain();
-
-		osc1.type = "sine";
-		osc1.frequency.setValueAtTime(587.33, now);
-		osc1.frequency.exponentialRampToValueAtTime(880, now + 0.15);
-
-		osc2.type = "sine";
-		osc2.frequency.setValueAtTime(880, now);
-
-		gain.gain.setValueAtTime(0.18, now);
-		gain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
-
-		osc1.connect(gain);
-		osc2.connect(gain);
-		gain.connect(ctx.destination);
-
-		osc1.start(now);
-		osc2.start(now);
-		osc1.stop(now + 1.2);
-		osc2.stop(now + 1.2);
-		osc2.onended = () => {
-			ctx.close().catch(() => {});
-		};
-	} catch {
-		// Guard against browser autoplay policy restrictions
-	}
-}
 
 export function usePomodoroTimer(
 	workMinutes: number,
@@ -93,7 +32,25 @@ export function usePomodoroTimer(
 	);
 
 	const [phase, setPhase] = useState<PomodoroPhase>("work");
-	const [rounds, setRounds] = useState<number>(loadSavedRounds);
+	const [dailyRounds, setDailyRounds] = useState<DailyRounds>(loadSavedRounds);
+	const today = todayKey();
+	const rounds = dailyRounds.date === today ? dailyRounds.rounds : 0;
+
+	// Reset rounds automatically if midnight passes while app remains running.
+	useEffect(() => {
+		const syncDay = () => {
+			const cur = todayKey();
+			setDailyRounds((prev) => (prev.date === cur ? prev : { date: cur, rounds: 0 }));
+		};
+		const id = window.setInterval(syncDay, 30_000);
+		return () => window.clearInterval(id);
+	}, []);
+
+	// Pause active phase when module is disabled so re-enabling does not trigger stale completion.
+	useEffect(() => {
+		if (enabled) return;
+		setPhaseStates((prev) => pauseAllPhases(prev));
+	}, [enabled]);
 
 	// Multi-phase state store: preserves exact remaining & total times independently across phase switches
 	const [phaseStates, setPhaseStates] = useState<Record<PomodoroPhase, PhaseState>>(() => ({
@@ -173,20 +130,17 @@ export function usePomodoroTimer(
 
 			if (left <= 0) {
 				window.clearInterval(timerRef.current);
-				if (soundChime) playChime();
+				if (soundChime) playSoundEffect("chime");
 
 				const isWork = phase === "work";
-				const nextRounds = isWork ? rounds + 1 : rounds;
+				const curDay = todayKey();
+				const { nextPhase, nextRounds, resetDay } = computeNextPhase(phase, dailyRounds, roundsBeforeLong, curDay);
 				if (isWork) {
-					setRounds(nextRounds);
-					saveRounds(nextRounds);
+					setDailyRounds({ date: curDay, rounds: nextRounds });
+					saveRounds(curDay, nextRounds);
+				} else if (resetDay) {
+					setDailyRounds({ date: curDay, rounds: 0 });
 				}
-
-				const nextPhase: PomodoroPhase = isWork
-					? nextRounds % roundsBeforeLong === 0
-						? "longBreak"
-						: "break"
-					: "work";
 
 				const nextDuration = getDuration(nextPhase);
 				const willAutoRun = isWork ? autoBreak : autoWork;
@@ -230,7 +184,7 @@ export function usePomodoroTimer(
 		timerRef.current = window.setInterval(checkTick, 500);
 
 		return () => window.clearInterval(timerRef.current);
-	}, [running, endsAt, enabled, soundChime, phase, rounds, roundsBeforeLong, autoBreak, autoWork, getDuration]);
+	}, [running, endsAt, enabled, soundChime, phase, dailyRounds, roundsBeforeLong, autoBreak, autoWork, getDuration]);
 
 	const start = useCallback(() => {
 		setPhaseStates((prev) => {
@@ -290,7 +244,14 @@ export function usePomodoroTimer(
 
 	const skip = useCallback(() => {
 		const isWork = phase === "work";
-		const nextPhase: PomodoroPhase = isWork ? ((rounds + 1) % roundsBeforeLong === 0 ? "longBreak" : "break") : "work";
+		const curDay = todayKey();
+		const { nextPhase, nextRounds, resetDay } = computeNextPhase(phase, dailyRounds, roundsBeforeLong, curDay);
+		if (isWork) {
+			setDailyRounds({ date: curDay, rounds: nextRounds });
+			saveRounds(curDay, nextRounds);
+		} else if (resetDay) {
+			setDailyRounds({ date: curDay, rounds: 0 });
+		}
 		const dur = getDuration(nextPhase);
 
 		setPhase(nextPhase);
@@ -305,18 +266,20 @@ export function usePomodoroTimer(
 					endsAt: null,
 					running: false,
 					done: false,
+					doneAt: null,
 				},
 				[nextPhase]: {
 					...prev[nextPhase],
-					remaining: prev[nextPhase].remaining > 0 ? prev[nextPhase].remaining : dur,
-					total: prev[nextPhase].total > 0 ? prev[nextPhase].total : dur,
+					remaining: dur,
+					total: dur,
 					endsAt: null,
 					running: false,
 					done: false,
+					doneAt: null,
 				},
 			};
 		});
-	}, [phase, rounds, roundsBeforeLong, getDuration]);
+	}, [phase, dailyRounds, roundsBeforeLong, getDuration]);
 
 	const selectPhase = useCallback(
 		(newPhase: PomodoroPhase) => {

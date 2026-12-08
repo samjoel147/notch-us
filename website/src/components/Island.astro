@@ -13,7 +13,7 @@ const t = strings[Astro.props.lang].island;
 ---
 
 <div class="island-stage">
-  <div class="island" data-state="music" role="region" aria-label="Island for Windows">
+  <div class="island" data-state="music" role="region" aria-label="Notch Us">
     <div class="layer compact" data-for="music">
       <span class="art" aria-hidden="true"></span>
       <span class="track">{t.track}</span>
@@ -191,6 +191,7 @@ const t = strings[Astro.props.lang].island;
     }
 
     window.setInterval(() => {
+      if (paused) return;
       waitTimer.textContent = clock(++waited);
       workTimer.textContent = clock(++worked);
       progressTime.textContent = clock(++played);

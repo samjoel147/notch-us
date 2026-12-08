@@ -1,20 +1,25 @@
 //! Quota, live sessions and tokens integration with Antigravity.
 //! Its CSRF token stays in this process and is never published to the UI.
+use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::Manager;
 
 use super::Provider;
+use super::activities::{self, Activity as PopActivity, GREEN};
 use super::claude::activity::Activity;
 use super::claude::{Status, TokenStats, preview, vscode_url};
 use super::now_ms;
 use crate::hub::Hub;
+use crate::i18n;
 use crate::settings::Settings;
 
 /// Poll interval while the quota can be read.
@@ -109,7 +114,7 @@ fn discover(pids: &[u32]) -> Vec<LocalServer> {
         .collect::<Vec<_>>()
         .join(",");
     let script = format!(
-        r#"$ErrorActionPreference='Stop'; $items=@(); foreach($id in @({pids})) {{ $p=Get-CimInstance Win32_Process -Filter "ProcessId=$id"; if($p) {{ $csrf=[regex]::Match([string]$p.CommandLine,'--csrf_token[=\s]+([^\s"]+)').Groups[1].Value; if($csrf) {{ Get-NetTCPConnection -State Listen -OwningProcess $id -ErrorAction SilentlyContinue | Where-Object {{$_.LocalAddress -eq '127.0.0.1'}} | ForEach-Object {{ $items += @{{port=$_.LocalPort;csrf=$csrf}} }} }} }} }}; ConvertTo-Json -InputObject @($items) -Compress"#
+        r#"$ErrorActionPreference='Stop'; $items=@(); foreach($id in @({pids})) {{ $p=Get-CimInstance Win32_Process -Filter "ProcessId=$id"; if($p) {{ $m=[regex]::Match([string]$p.CommandLine,'--csrf_token(?:=|\s+)(?:"([^"]+)"|\x27([^\x27]+)\x27|([^\s"\x27]+))'); $csrf=@($m.Groups[1].Value,$m.Groups[2].Value,$m.Groups[3].Value | Where-Object {{ $_ }})[0]; if($csrf) {{ Get-NetTCPConnection -State Listen -OwningProcess $id -ErrorAction SilentlyContinue | Where-Object {{$_.LocalAddress -eq '127.0.0.1'}} | ForEach-Object {{ $items += @{{port=$_.LocalPort;csrf=$csrf}} }} }} }} }}; ConvertTo-Json -InputObject @($items) -Compress"#
     );
     let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default())
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
@@ -276,62 +281,118 @@ fn extract_workspace(text: &str) -> Option<(String, String)> {
     None
 }
 
+fn line_timestamp_ms(v: &Value) -> Option<u64> {
+    if let Some(s) = v["timestamp"].as_str()
+        && let Ok(dt) = DateTime::parse_from_rfc3339(s)
+    {
+        return Some(dt.timestamp_millis().max(0) as u64);
+    }
+    if let Some(n) = v["timestamp"].as_u64() {
+        // Seconds vs milliseconds heuristic.
+        return Some(if n < 10_000_000_000 { n * 1000 } else { n });
+    }
+    None
+}
+
+fn local_date_of_ms(ms: u64) -> Option<NaiveDate> {
+    Local
+        .timestamp_millis_opt(ms as i64)
+        .single()
+        .map(|d| d.date_naive())
+}
+
 fn parse_transcript(
     conv_id: &str,
     path: &Path,
     mtime: u64,
     now: u64,
+    today: NaiveDate,
 ) -> Option<(Session, Option<TokenStats>)> {
-    let mut file = File::open(path).ok()?;
+    let file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     if len == 0 {
         return None;
     }
 
-    let tail_len = (32 * 1024).min(len);
-    file.seek(SeekFrom::Start(len - tail_len)).ok()?;
-    let mut tail_buf = vec![0u8; tail_len as usize];
-    file.read_exact(&mut tail_buf).ok()?;
-    let tail_str = String::from_utf8_lossy(&tail_buf);
+    let mtime_is_today = local_date_of_ms(mtime) == Some(today);
+    let reader = BufReader::new(file);
 
-    let head_len = (8 * 1024).min(len);
-    file.seek(SeekFrom::Start(0)).ok()?;
-    let mut head_buf = vec![0u8; head_len as usize];
-    file.read_exact(&mut head_buf).ok()?;
-    let head_str = String::from_utf8_lossy(&head_buf);
-
-    let (project, cwd) = extract_workspace(&head_str)
-        .or_else(|| extract_workspace(&tail_str))
-        .unwrap_or_else(|| ("Antigravity".to_string(), String::new()));
-
+    let mut workspace: Option<(String, String)> = None;
     let mut last_prompt = None;
+    let mut last_turn_started_at: Option<u64> = None;
+    let mut model: Option<String> = None;
     let mut last_line_val: Option<Value> = None;
     let mut tokens = TokenStats::default();
 
-    for line in tail_str.lines() {
+    for raw in reader.lines() {
+        let Ok(line) = raw else { break };
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        if let Ok(v) = serde_json::from_str::<Value>(line) {
-            if v["type"] == "USER_INPUT" {
-                if let Some(content) = v["content"].as_str() {
-                    last_prompt = Some(clean_prompt(content));
-                }
+        if workspace.is_none()
+            && (line.contains("Active Workspaces:") || line.contains("Command Working Directory:"))
+        {
+            workspace = extract_workspace(line);
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if workspace.is_none()
+            && let Some(content) = v["content"].as_str()
+            && let Some(found) = extract_workspace(content)
+        {
+            workspace = Some(found);
+        }
+        if let Some(m) = v["model"]
+            .as_str()
+            .or_else(|| v["metadata"]["model"].as_str())
+            .or_else(|| v["payload"]["model"].as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            model = Some(m.trim().to_string());
+        }
+
+        let line_ts = line_timestamp_ms(&v);
+        let is_today = line_ts
+            .and_then(local_date_of_ms)
+            .map_or(mtime_is_today, |d| d == today);
+
+        if v["type"] == "USER_INPUT" {
+            if let Some(content) = v["content"].as_str() {
+                last_prompt = Some(clean_prompt(content));
+            }
+            if let Some(ts) = line_ts {
+                last_turn_started_at = Some(ts);
+            }
+            if is_today {
                 tokens.messages += 1;
             }
+        }
+        if is_today {
             if let Some(inp) = v["input_tokens"].as_u64() {
                 tokens.input += inp;
             }
             if let Some(out) = v["output_tokens"].as_u64() {
                 tokens.output += out;
             }
-            if let Some(cache) = v["cache_read_tokens"].as_u64() {
+            if let Some(cache) = v["cache_read_tokens"]
+                .as_u64()
+                .or_else(|| v["cache_read_input_tokens"].as_u64())
+            {
                 tokens.cache_read += cache;
             }
-            last_line_val = Some(v);
+            if let Some(cw) = v["cache_write_tokens"]
+                .as_u64()
+                .or_else(|| v["cache_creation_input_tokens"].as_u64())
+            {
+                tokens.cache_write += cw;
+            }
         }
+        last_line_val = Some(v);
     }
+
+    let (project, cwd) = workspace.unwrap_or_else(|| ("Antigravity".to_string(), String::new()));
 
     let mut status = Status::Idle;
     let mut activity = None;
@@ -372,7 +433,7 @@ fn parse_transcript(
                     }
                     "search_web" => {
                         let q = args["query"].as_str().unwrap_or("web");
-                        Activity::with("search", q)
+                        Activity::with("webSearch", q)
                     }
                     _ => Activity::with("tool", name),
                 };
@@ -389,22 +450,28 @@ fn parse_transcript(
         }
     }
 
+    let has_today_tokens = tokens.input > 0
+        || tokens.output > 0
+        || tokens.cache_read > 0
+        || tokens.cache_write > 0
+        || tokens.messages > 0;
+
     let session = Session {
         id: conv_id.to_string(),
         project,
         cwd,
         status,
         activity,
-        turn_started_at: Some(mtime),
+        turn_started_at: last_turn_started_at.or(Some(mtime)),
         finished_at: (status == Status::Done || status == Status::Idle).then_some(mtime),
         last_event_at: mtime,
-        model: Some("Gemini".to_string()),
+        model: model.or_else(|| Some("Gemini".to_string())),
         context_pct: None,
         summary,
         prompt: last_prompt,
     };
 
-    Some((session, Some(tokens)))
+    Some((session, has_today_tokens.then_some(tokens)))
 }
 
 fn scan_sessions() -> (Vec<Session>, Option<TokenStats>) {
@@ -414,6 +481,7 @@ fn scan_sessions() -> (Vec<Session>, Option<TokenStats>) {
     };
 
     let now = now_ms();
+    let today = Local::now().date_naive();
     let mut files = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
@@ -442,12 +510,13 @@ fn scan_sessions() -> (Vec<Session>, Option<TokenStats>) {
     let mut counted_tokens = false;
 
     for (mtime, conv_id, path) in files.into_iter().take(MAX_SESSIONS) {
-        if let Some((session, tokens)) = parse_transcript(&conv_id, &path, mtime, now) {
+        if let Some((session, tokens)) = parse_transcript(&conv_id, &path, mtime, now, today) {
             sessions.push(session);
             if let Some(t) = tokens {
                 total_tokens.input += t.input;
                 total_tokens.output += t.output;
                 total_tokens.cache_read += t.cache_read;
+                total_tokens.cache_write += t.cache_write;
                 total_tokens.messages += t.messages;
                 counted_tokens = true;
             }
@@ -457,18 +526,42 @@ fn scan_sessions() -> (Vec<Session>, Option<TokenStats>) {
     (sessions, counted_tokens.then_some(total_tokens))
 }
 
-#[derive(Default)]
 pub struct AntigravityProvider {
     hub: OnceLock<Arc<Hub>>,
+    enabled: AtomicBool,
     /// The last server that answered, tried before discovering again.
     server: Mutex<Option<LocalServer>>,
     cached_limits: Mutex<Option<Vec<Value>>>,
+    last_statuses: Mutex<HashMap<String, Status>>,
+}
+
+impl Default for AntigravityProvider {
+    fn default() -> Self {
+        Self {
+            hub: OnceLock::new(),
+            enabled: AtomicBool::new(true),
+            server: Mutex::default(),
+            cached_limits: Mutex::default(),
+            last_statuses: Mutex::default(),
+        }
+    }
+}
+
+fn completion_alert_enabled(hub: &Hub) -> bool {
+    hub.app()
+        .try_state::<Settings>()
+        .and_then(|s| s.get("agents.completionAlert"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
 }
 
 impl AntigravityProvider {
     /// Publishes the current state; `true` when the quota could be read.
-    fn refresh(&self, hub: &Hub, check_quota: bool) -> bool {
+    fn refresh(&self, hub: &Hub, check_quota: bool, initial: bool) -> bool {
         let exe = executable(hub);
+        if !self.enabled.load(Ordering::Relaxed) {
+            return false;
+        }
         let connected = if check_quota {
             let cached = self.server.lock().unwrap().clone();
             let mut pids = None;
@@ -491,6 +584,34 @@ impl AntigravityProvider {
 
         let limits = self.cached_limits.lock().unwrap().clone().unwrap_or_default();
         let (sessions, tokens_today) = scan_sessions();
+
+        {
+            let mut prev = self.last_statuses.lock().unwrap();
+            for s in &sessions {
+                let was = prev.insert(s.id.clone(), s.status);
+                if !initial
+                    && s.status == Status::Done
+                    && was != Some(Status::Done)
+                    && completion_alert_enabled(hub)
+                    && let Some(activities) = activities::handle()
+                {
+                    let mut alert =
+                        PopActivity::alert(format!("antigravity.done.{}", s.id), "antigravity", Duration::from_secs(5));
+                    alert.caption = Some("Antigravity".into());
+                    alert.title = if s.project.is_empty() {
+                        i18n::t(hub.app(), "agents.status.done")
+                    } else {
+                        format!("{} · {}", s.project, i18n::t(hub.app(), "agents.status.done"))
+                    };
+                    alert.subtitle = s.summary.clone();
+                    alert.icon = Some("sparkles".into());
+                    alert.color = Some(GREEN.into());
+                    alert.priority = 70;
+                    activities.upsert(alert);
+                }
+            }
+        }
+
         let running = connected || !sessions.is_empty();
 
         hub.publish(
@@ -515,23 +636,51 @@ impl Provider for AntigravityProvider {
         "antigravity"
     }
 
+    fn set_enabled(&self, enabled: bool) {
+        let prev = self.enabled.swap(enabled, Ordering::Relaxed);
+        if let Some(hub) = self.hub.get() {
+            if !enabled {
+                hub.publish(
+                    self.id(),
+                    json!({
+                        "available": false,
+                        "exe": executable(hub),
+                        "defaultExe": default_executable(),
+                        "connected": false,
+                        "limits": [],
+                        "sessions": [],
+                        "tokensToday": Value::Null,
+                        "error": Value::Null,
+                    }),
+                );
+            } else if !prev {
+                let hub = hub.clone();
+                self.refresh(&hub, true, true);
+            }
+        }
+    }
+
     fn start(self: Arc<Self>, hub: Arc<Hub>) {
         let _ = self.hub.set(hub.clone());
         std::thread::spawn(move || {
             let mut last_quota = Instant::now() - CONNECTED_POLL;
             let mut connected = false;
+            let mut initial = true;
             loop {
-                let now = Instant::now();
-                let need_quota = now.duration_since(last_quota) >= if connected {
-                    CONNECTED_POLL
-                } else {
-                    DISCONNECTED_POLL
-                };
-                if need_quota {
-                    connected = self.refresh(&hub, true);
-                    last_quota = now;
-                } else {
-                    self.refresh(&hub, false);
+                if self.enabled.load(Ordering::Relaxed) {
+                    let now = Instant::now();
+                    let need_quota = now.duration_since(last_quota) >= if connected {
+                        CONNECTED_POLL
+                    } else {
+                        DISCONNECTED_POLL
+                    };
+                    if need_quota {
+                        connected = self.refresh(&hub, true, initial);
+                        last_quota = now;
+                    } else {
+                        self.refresh(&hub, false, initial);
+                    }
+                    initial = false;
                 }
                 std::thread::sleep(Duration::from_secs(3));
             }
@@ -554,7 +703,7 @@ impl Provider for AntigravityProvider {
                 );
                 *self.server.lock().unwrap() = None;
                 *self.cached_limits.lock().unwrap() = None;
-                self.refresh(hub, true);
+                self.refresh(hub, true, true);
                 Ok(Value::Null)
             }
             "launch" => {
@@ -599,5 +748,63 @@ mod tests {
         let data = json!({"response":{"groups":[{"buckets":[{"remainingFraction":2.0},{"window":"5h"}]}]}});
         assert!(parse_limits(&data).is_empty());
         assert!(parse_limits(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn transcript_filters_today_tokens_and_extracts_model_and_search() {
+        let dir = std::env::temp_dir().join(format!("antigravity-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let path = dir.join("transcript.jsonl");
+        let today = Local::now().date_naive();
+        let yesterday = today.pred_opt().unwrap_or(today);
+        let ts_yesterday = format!("{yesterday}T12:00:00Z");
+        let ts_today = format!("{today}T12:00:00Z");
+        let lines = [
+            json!({
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "timestamp": ts_yesterday,
+                "content": "yesterday prompt",
+                "input_tokens": 500,
+                "output_tokens": 200
+            })
+            .to_string(),
+            json!({
+                "type": "USER_INPUT",
+                "source": "USER_EXPLICIT",
+                "timestamp": ts_today,
+                "model": "claude-sonnet-4",
+                "content": "today prompt",
+                "input_tokens": 100
+            })
+            .to_string(),
+            json!({
+                "type": "PLANNER_RESPONSE",
+                "source": "MODEL",
+                "timestamp": ts_today,
+                "model": "claude-sonnet-4",
+                "input_tokens": 50,
+                "output_tokens": 40,
+                "cache_read_tokens": 20,
+                "cache_write_tokens": 10,
+                "tool_calls": [{ "name": "search_web", "args": { "query": "rust win32" } }]
+            })
+            .to_string(),
+        ];
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
+        let now = now_ms();
+        let (session, tokens) = parse_transcript("c1", &path, now, now, today).unwrap();
+        let tokens = tokens.unwrap();
+        assert_eq!(tokens.input, 150);
+        assert_eq!(tokens.output, 40);
+        assert_eq!(tokens.cache_read, 20);
+        assert_eq!(tokens.cache_write, 10);
+        assert_eq!(tokens.messages, 1);
+        assert_eq!(session.model.as_deref(), Some("claude-sonnet-4"));
+        let act = session.activity.unwrap();
+        assert_eq!(act.kind, "webSearch");
+        assert_eq!(act.arg.as_deref(), Some("rust win32"));
+        assert_eq!(session.turn_started_at, line_timestamp_ms(&json!({ "timestamp": ts_today })));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Card, Row } from "../../components/ui/card";
 import { Select } from "../../components/ui/form";
-import { command, isTauri } from "../../core/bridge";
+import { command, isTauri, useTauriEvent } from "../../core/bridge";
 import { type LanguagePref, languageSetting, locales, systemLocale, useT } from "../../core/i18n";
 import { monitorSettings, readSetting, setSetting } from "../../core/settings";
 import { Title } from "../components/Heading";
@@ -91,15 +91,19 @@ function AutostartRow() {
 	// Store edition: turned off in Task Manager, which only lets it back on there.
 	const [blocked, setBlocked] = useState(false);
 	useEffect(() => {
-		command<boolean>("get_autostart").then((v) => setOn(!!v));
+		if (!isTauri) return;
+		command<boolean>("get_autostart")
+			.then((v) => setOn(!!v))
+			.catch(() => setOn(false));
 	}, []);
+	useTauriEvent<boolean>("autostart://changed", setOn);
 
 	const desc = !isTauri ? t("settings.autostart.appOnly") : blocked && t("settings.autostart.disabledByUser");
 	return (
-		<Row as="label" label={t("settings.autostart.label")} desc={desc}>
+		<Row as="label" label={t("settings.autostart.label")} desc={desc} disabled={!isTauri}>
 			<Toggle
 				checked={!!on}
-				disabled={on === null}
+				disabled={!isTauri || on === null}
 				onChange={async (v) => {
 					setOn(v);
 					try {
@@ -107,7 +111,7 @@ function AutostartRow() {
 						if (typeof result === "boolean") setOn(result);
 						setBlocked(false);
 					} catch (e) {
-						setOn(false);
+						setOn(!v);
 						setBlocked(e === "disabledByUser");
 					}
 				}}

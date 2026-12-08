@@ -405,6 +405,7 @@ pub fn all_apps() -> Vec<AppVolumeSession> {
             return apps;
         };
         let mut seen_pids = std::collections::HashSet::new();
+        let mut seen_names = std::collections::HashSet::new();
         for i in 0..devices.GetCount().unwrap_or(0) {
             let Ok(device) = devices.Item(i) else {
                 continue;
@@ -444,6 +445,10 @@ pub fn all_apps() -> Vec<AppVolumeSession> {
                     continue;
                 };
                 let name = process::app_name(&path);
+                let norm_name = name.trim().to_lowercase();
+                if !norm_name.is_empty() && !seen_names.insert(norm_name) {
+                    continue;
+                }
                 let icon = process::app_icon(&path);
                 apps.push(AppVolumeSession {
                     pid,
@@ -540,18 +545,38 @@ pub fn set(payload: &Value) -> Result<()> {
     Ok(())
 }
 
+fn is_browser_stem(stem: &str) -> bool {
+    matches!(
+        stem,
+        "chrome" | "msedge" | "brave" | "opera" | "vivaldi" | "firefox" | "arc" | "zen" | "waterfox"
+    )
+}
+
+fn is_web_pwa_app_id(app_id: &str) -> bool {
+    if app_id.is_empty() || app_id.ends_with(".exe") {
+        return false;
+    }
+    app_id.contains('.')
+        || app_id.contains("crx_")
+        || app_id.contains("youtube")
+        || app_id.contains("soundcloud")
+}
+
 /// The player's audio sessions on every active output device: those whose
 /// exe is named in its SMTC id (`Spotify.exe`, `Chrome`, or a packaged
-/// `SpotifyAB.SpotifyMusic_…!Spotify`).
+/// `SpotifyAB.SpotifyMusic_…!Spotify`). Also falls back to matching active
+/// browser audio sessions for browser PWAs (`music.youtube.com-...`, etc.).
 fn app_sessions(app_id: &str) -> Vec<(ISimpleAudioVolume, PathBuf)> {
     let app_id = app_id.to_lowercase();
-    let mut found = Vec::new();
+    let mut direct = Vec::new();
+    let mut pwa_fallback = Vec::new();
     let Ok(enumerator) = enumerator() else {
-        return found;
+        return direct;
     };
+    let web_pwa = is_web_pwa_app_id(&app_id);
     unsafe {
         let Ok(devices) = enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
-            return found;
+            return direct;
         };
         for i in 0..devices.GetCount().unwrap_or(0) {
             let Ok(device) = devices.Item(i) else {
@@ -584,15 +609,19 @@ fn app_sessions(app_id: &str) -> Vec<(ISimpleAudioVolume, PathBuf)> {
                     && (app_id.contains(&stem)
                         || (stem == "firefox" && app_id.contains("308046b0af4a39cb"))
                         || (stem == "microsoft.media.player" && app_id.contains("zunemusic")));
-                if !matched {
-                    continue;
-                }
-                if let Ok(volume) = session.cast::<ISimpleAudioVolume>() {
-                    found.push((volume, path));
+                if matched {
+                    if let Ok(volume) = session.cast::<ISimpleAudioVolume>() {
+                        direct.push((volume, path));
+                    }
+                } else if web_pwa
+                    && is_browser_stem(&stem)
+                    && let Ok(volume) = session.cast::<ISimpleAudioVolume>()
+                {
+                    pwa_fallback.push((volume, path));
                 }
             }
         }
     }
-    found
+    if direct.is_empty() { pwa_fallback } else { direct }
 }
 

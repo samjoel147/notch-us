@@ -16,8 +16,12 @@ pub fn read(target: &str) -> Option<String> {
         let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
         CredReadW(&HSTRING::from(target), CRED_TYPE_GENERIC, None, &mut cred).ok()?;
         let c = &*cred;
-        let blob = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
-        let secret = String::from_utf8(blob.to_vec()).ok();
+        let secret = if c.CredentialBlobSize == 0 || c.CredentialBlob.is_null() {
+            None
+        } else {
+            let blob = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
+            String::from_utf8(blob.to_vec()).ok()
+        };
         CredFree(cred as *const _);
         secret.filter(|t| !t.is_empty())
     }

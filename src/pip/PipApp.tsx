@@ -3,7 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minimize2Icon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon, XIcon } from "lucide-react";
 import { type MouseEvent, useEffect, useRef, type WheelEvent } from "react";
 import { Marquee } from "../components/Marquee";
-import { command, isTauri } from "../core/bridge";
+import { command, emitLocal, isTauri } from "../core/bridge";
 import { useSyncLocale, useT } from "../core/i18n";
 import { useSetting } from "../core/settings";
 import { Artwork } from "../modules/music/components/Artwork";
@@ -66,13 +66,24 @@ export function PipApp() {
 		};
 	}, []);
 
+	const pendingDelta = useRef(0);
+	const wheelTimer = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(wheelTimer.current), []);
+
 	const startDrag = (e: MouseEvent) => {
 		if (e.button !== 0 || (e.target instanceof Element && e.target.closest("button, [data-seek]"))) return;
 		if (isTauri) getCurrentWindow().startDragging();
 	};
 	const onWheel = (e: WheelEvent) => {
 		if (!e.deltaY) return;
-		command("pip_resize", { delta: -Math.sign(e.deltaY) * 32 });
+		pendingDelta.current += -Math.sign(e.deltaY) * 32;
+		if (wheelTimer.current !== undefined) return;
+		wheelTimer.current = window.setTimeout(() => {
+			wheelTimer.current = undefined;
+			const delta = pendingDelta.current;
+			pendingDelta.current = 0;
+			if (delta) command("pip_resize", { delta });
+		}, 60);
 	};
 
 	const progress = music?.durationMs ? position / music.durationMs : 0;
@@ -107,7 +118,8 @@ export function PipApp() {
 						className="grid size-7 flex-none cursor-pointer place-items-center rounded-full text-[13px] text-white hover:bg-white/16"
 						title={t("music.backToIsland")}
 						onClick={async () => {
-							await emit(PIP_RETURN_EVENT);
+							if (isTauri) await emit(PIP_RETURN_EVENT);
+							else emitLocal(PIP_RETURN_EVENT);
 							closePip();
 						}}
 					>

@@ -3,6 +3,8 @@ import { useEffect } from "react";
 import { cn } from "../../../../core/cn";
 import { useT } from "../../../../core/i18n";
 import { useIsland } from "../../../../core/island";
+import { useSetting } from "../../../../core/settings";
+import { agentSettings } from "../../settings";
 import { formatElapsed, useNow } from "../format";
 import type { AgentSessionRef } from "../types";
 import { StatusGlyph } from "./StatusGlyph";
@@ -11,6 +13,7 @@ import { StatusGlyph } from "./StatusGlyph";
 export function AgentCompactLeft({ hot, busyCount }: { hot: AgentSessionRef; busyCount: number }) {
 	const { agent, session } = hot;
 	const t = useT();
+	const pulse = useSetting(agentSettings.pulseAnimation);
 	const { keepOpen } = useIsland();
 	const hold = `agent-icon:${agent.id}`;
 	useEffect(() => () => keepOpen(false, hold), [keepOpen, hold]);
@@ -49,10 +52,10 @@ export function AgentCompactLeft({ hot, busyCount }: { hot: AgentSessionRef; bus
 						}
 					}}
 				>
-					<StatusGlyph agent={agent} status={session.status} size={18} />
+					<StatusGlyph agent={agent} status={session.status} size={18} pulse={pulse} />
 				</button>
 			) : (
-				<StatusGlyph agent={agent} status={session.status} size={18} />
+				<StatusGlyph agent={agent} status={session.status} size={18} pulse={pulse} />
 			)}
 			<AnimatePresence mode="popLayout" initial={false}>
 				<motion.span

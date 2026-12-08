@@ -1,9 +1,11 @@
 import { Volume2Icon, VolumeXIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "../../../../core/cn";
+import { useT } from "../../../../core/i18n";
 import type { Activity } from "../../types";
 
 export function VolumeAlertLeft({ activity: a }: { activity: Activity }) {
+	const t = useT();
 	const progress = Math.max(0, Math.min(1, a.progress ?? 0));
 	const percent = Math.round(progress * 100);
 	const isMuted = a.icon === "mute" || percent === 0 || a.title?.toLowerCase().includes("muted");
@@ -23,7 +25,7 @@ export function VolumeAlertLeft({ activity: a }: { activity: Activity }) {
 				{isMuted ? <VolumeXIcon size={15} /> : <Volume2Icon size={15} />}
 			</motion.div>
 			<span className="text-[12.5px] font-bold text-text truncate max-w-28">
-				{isMuted ? "Muted" : a.title || "Volume"}
+				{isMuted ? t("system.volume.muted") : a.title || t("system.volume.title")}
 			</span>
 		</div>
 	);

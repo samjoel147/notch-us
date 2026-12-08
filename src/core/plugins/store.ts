@@ -6,8 +6,8 @@
 import { useSyncExternalStore } from "react";
 import { command, isTauri, onEvent } from "../bridge";
 import type { MessageKey } from "../i18n";
-import { setPluginMessages } from "../i18n";
 import type { SettingDef } from "../settings";
+import { setPluginMessages } from "./messages";
 import type { PluginInfo } from "./types";
 
 export const PLUGINS_CHANGED = "plugins://changed";

@@ -12,6 +12,7 @@
 	"compact": { "due": "Time for some water" },
 	"panel": {
 		"title": "Hydration Tracker",
+		"goalMet": "🎉 Daily Goal Met!",
 		"today": "glasses today",
 		"due": "Time for some water!",
 		"drink": "+1 Glass",

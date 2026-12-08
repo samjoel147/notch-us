@@ -5,11 +5,12 @@ import { ClipboardIcon } from "lucide-react";
  * drag out, keep on the shelf or ask Claude about.
  * Backend: `src-tauri/src/providers/clipboard/`.
  */
-import { Block, Desc } from "../../components/ui/card";
+import { Block, Desc, Divider } from "../../components/ui/card";
 import { useProvider } from "../../core/bridge";
 import { useT } from "../../core/i18n";
 import { useSetting } from "../../core/settings";
 import type { IslandModule, ModuleView } from "../../core/types";
+import { SliderRow } from "../../settings/components/SliderRow";
 import { useNow } from "../ai-agents/common/format";
 import { ClipboardCompactLeft, ClipboardCompactRight } from "./components/ClipboardCompact";
 import { ClipboardPanel } from "./components/ClipboardPanel";
@@ -25,10 +26,23 @@ const MAX_ROWS = 4;
 
 function ClipboardSettings() {
 	const t = useT();
+	const historyLimit = useSetting(clipboardSettings.historyLimit);
 	return (
-		<Block>
-			<Desc>{t("clipboard.privacy")}</Desc>
-		</Block>
+		<>
+			<SliderRow
+				def={clipboardSettings.historyLimit}
+				label={t(clipboardSettings.historyLimit.label)}
+				desc={t(clipboardSettings.historyLimit.description)}
+				value={historyLimit}
+				min={5}
+				max={200}
+				step={5}
+			/>
+			<Divider />
+			<Block>
+				<Desc>{t("clipboard.privacy")}</Desc>
+			</Block>
+		</>
 	);
 }
 
@@ -68,7 +82,7 @@ export const clipboardModule: IslandModule = {
 				width: 340,
 			},
 			expanded: <ClipboardPanel state={state} hero={hero} />,
-			expandedSize: { width: 560, height: 46 + (hero ? 124 : 0) + rows * ROW },
+			expandedSize: { width: 560, height: (items.length > 0 ? 84 : 46) + (hero ? 124 : 0) + rows * ROW },
 			activityKey:
 				peekOnScreenshot && latest?.screenshot && !latest.quiet ? `shot:${latest.id}:${latest.copiedAt}` : undefined,
 		};

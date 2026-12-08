@@ -1,8 +1,8 @@
 <#
   Builds the Microsoft Store edition and packs it as an MSIX.
 
-    bun run package:store -- -IdentityName 12345HeyyCzer.IslandforWindows `
-      -Publisher "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" -PublisherDisplayName HeyyCzer
+    bun run package:store -- -IdentityName 12345SamJoel.NotchUs `
+      -Publisher "CN=XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" -PublisherDisplayName "Sam Joel"
 
   The three values are in Partner Center, under Product identity of the
   reserved app. The package is left unsigned: the Store signs it on upload.
@@ -46,7 +46,7 @@ $stage = Join-Path $target "msix"
 $stagedExe = Join-Path $stage "island-for-windows.exe"
 if (Test-Path $stagedExe) {
 	try { [System.IO.File]::Open($stagedExe, "Open", "ReadWrite", "None").Close() }
-	catch { throw "$stagedExe is in use: quit Island for Windows first" }
+	catch { throw "$stagedExe is in use: quit Notch Us first" }
 }
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 $assets = New-Item -ItemType Directory -Force (Join-Path $stage "Assets")
@@ -83,7 +83,7 @@ if ($LASTEXITCODE -ne 0) { throw "makepri createconfig failed" }
 & $makepri new /pr $stage /cf $priConfig /mn (Join-Path $stage "AppxManifest.xml") /of (Join-Path $stage "resources.pri") /o
 if ($LASTEXITCODE -ne 0) { throw "makepri new failed" }
 
-$out = Join-Path $target "IslandForWindows_${version}_x64.msix"
+$out = Join-Path $target "NotchUs_${version}_x64.msix"
 & (Find-SdkTool "makeappx.exe") pack /d $stage /p $out /o
 if ($LASTEXITCODE -ne 0) { throw "makeappx failed" }
 Write-Host "MSIX: $out"

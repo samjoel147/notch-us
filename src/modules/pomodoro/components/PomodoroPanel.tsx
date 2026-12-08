@@ -12,6 +12,7 @@ import { motion } from "motion/react";
 import { useId } from "react";
 import { cn } from "../../../core/cn";
 import { useT } from "../../../core/i18n";
+import { computeCycleBeads } from "../timer";
 import type { PomodoroPhase, PomodoroTimer } from "../types";
 
 function formatMinutesSeconds(ms: number): string {
@@ -25,6 +26,7 @@ const PRESETS = [25, 45, 60];
 
 export function PomodoroPanel({
 	timer,
+	roundsBeforeLong = 4,
 	onStart,
 	onPause,
 	onReset,
@@ -33,6 +35,7 @@ export function PomodoroPanel({
 	onSetDuration,
 }: {
 	timer: PomodoroTimer;
+	roundsBeforeLong?: number;
 	onStart: () => void;
 	onPause: () => void;
 	onReset: () => void;
@@ -46,6 +49,7 @@ export function PomodoroPanel({
 	const isWork = timer.phase === "work";
 	const isLong = timer.phase === "longBreak";
 	const accent = isWork ? "#FF6358" : isLong ? "#5E5CE6" : "#30D158";
+	const { cycleTotal, completedInCycle, beadCount, litBeads } = computeCycleBeads(timer.rounds, roundsBeforeLong);
 
 	// SVG Progress Ring calculations
 	const radius = 37;
@@ -159,22 +163,22 @@ export function PomodoroPanel({
 							{timer.done ? t("pomodoro.readyNext") : timer.running ? t("pomodoro.inProgress") : t("pomodoro.paused")}
 						</span>
 
-						{/* 4-step Cycle Progress Beads */}
+						{/* Cycle Progress Beads */}
 						<div className="mt-1 flex items-center gap-1.5">
-							{Array.from({ length: 4 }).map((_, i) => (
+							{Array.from({ length: beadCount }).map((_, i) => (
 								<span
-									// biome-ignore lint/suspicious/noArrayIndexKey: fixed 4-step round progress dots
+									// biome-ignore lint/suspicious/noArrayIndexKey: positional round progress dots
 									key={i}
 									className={cn(
 										"size-2 rounded-full transition-all duration-300",
-										i < timer.rounds % 4 || (timer.rounds > 0 && timer.rounds % 4 === 0)
+										i < litBeads
 											? "bg-[#FF9F0A] shadow-[0_0_6px_rgba(255,159,10,0.6)]"
 											: "bg-white/15 dark:bg-white/10",
 									)}
 								/>
 							))}
 							<span className="ml-1 text-[10.5px] font-medium text-text-dim tabular-nums">
-								{t("pomodoro.cycleProgress", { cur: timer.rounds % 4 || (timer.rounds > 0 ? 4 : 1), total: 4 })}
+								{t("pomodoro.cycleProgress", { cur: completedInCycle, total: cycleTotal })}
 							</span>
 						</div>
 
@@ -225,7 +229,7 @@ export function PomodoroPanel({
 							<>
 								<PlayIcon size={14} fill="currentColor" />
 								<span>
-									{timer.done || timer.remaining < timer.total
+									{!timer.done && timer.remaining < timer.total
 										? t("pomodoro.actions.resume")
 										: t("pomodoro.actions.start")}
 								</span>

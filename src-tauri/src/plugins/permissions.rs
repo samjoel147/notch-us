@@ -66,7 +66,7 @@ fn valid_host_pattern(pattern: &str) -> bool {
         Some((host, port)) => (host, Some(port)),
         None => (pattern, None),
     };
-    if port.is_some_and(|p| p.parse::<u16>().is_err()) {
+    if port.is_some_and(|p| p.parse::<u16>().ok().is_none_or(|n| n == 0)) {
         return false;
     }
     let host = host.strip_prefix("*.").unwrap_or(host);
@@ -88,20 +88,26 @@ fn valid_path_pattern(pattern: &str) -> bool {
     let Some(var) = PATH_VARS.iter().find(|v| pattern.starts_with(**v)) else {
         return false;
     };
-    let rest = &pattern[var.len()..];
-    (rest.is_empty() || rest.starts_with('/'))
-        && !rest.contains('\\')
-        && rest.split('/').all(|p| p != ".." && p != ".")
-        // Wildcards only as the last part.
-        && rest
-            .split('/')
-            .rev()
-            .skip(1)
-            .all(|p| !p.contains('*'))
-        && rest
-            .rsplit('/')
-            .next()
-            .is_none_or(|last| !last.contains('*') || last == "*" || last == "**")
+    let Some(rest) = pattern[var.len()..].strip_prefix('/') else {
+        return false;
+    };
+    if rest.is_empty() || rest.contains('\\') {
+        return false;
+    }
+    let parts: Vec<&str> = rest.split('/').collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == "..")
+    {
+        return false;
+    }
+    // Wildcards only as the last part.
+    parts[..parts.len() - 1]
+        .iter()
+        .all(|p| !p.contains('*'))
+        && parts
+            .last()
+            .is_some_and(|last| !last.contains('*') || *last == "*" || *last == "**")
 }
 
 /// Whether `granted` lets a plugin reach `host` (lowercase, no port) on `port`.
@@ -138,32 +144,65 @@ pub enum PathScope {
 
 impl PathScope {
     pub fn resolve(pattern: &str, var: impl Fn(&str) -> Option<PathBuf>) -> Option<Self> {
+        if !valid_path_pattern(pattern) {
+            return None;
+        }
         let name = PATH_VARS.iter().find(|v| pattern.starts_with(**v))?;
         let mut path = var(name)?;
         let rest = pattern[name.len()..].trim_start_matches('/');
         let mut parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
-        let last = parts.last().copied();
-        if matches!(last, Some("*" | "**")) {
-            parts.pop();
+        let last = parts.pop()?;
+        if !matches!(last, "*" | "**") {
+            parts.push(last);
         }
         for part in parts {
             path.push(part);
         }
         Some(match last {
-            Some("**") => Self::Tree(path),
-            Some("*") => Self::Children(path),
-            Some(_) => Self::File(path),
-            None => Self::Tree(path),
+            "**" => Self::Tree(path),
+            "*" => Self::Children(path),
+            _ => Self::File(path),
         })
     }
 
     /// `path` must already be canonical (no `..`, symlinks resolved).
     pub fn contains(&self, path: &Path) -> bool {
         match self {
-            Self::File(file) => path == file,
-            Self::Children(dir) => path.parent() == Some(dir.as_path()),
-            Self::Tree(dir) => path.starts_with(dir) && path != dir,
+            Self::File(file) => paths_equal(path, file),
+            Self::Children(dir) => path.parent().is_some_and(|p| paths_equal(p, dir)),
+            Self::Tree(dir) => path_starts_with(path, dir) && !paths_equal(path, dir),
         }
+    }
+}
+
+#[cfg(windows)]
+fn normalized_components(path: &Path) -> Vec<String> {
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect()
+}
+
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        normalized_components(a) == normalized_components(b)
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn path_starts_with(path: &Path, base: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let p = normalized_components(path);
+        let b = normalized_components(base);
+        p.starts_with(&b)
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(base)
     }
 }
 
@@ -215,8 +254,21 @@ mod tests {
             "network:*",
             "network:localhost",
             "network:Example.com",
+            "network:example.com:0",
             "network:example.com:99999",
             "network:exa mple.com",
+            "network:127.0.0.1",
+            "network:api.github.com:443:8443",
+            "fs:read:$HOME",
+            "fs:read:$HOME/",
+            "fs:read:$APPDATA",
+            "fs:read:$LOCALAPPDATA",
+            "fs:read:$DOCUMENTS",
+            "fs:read:$HOMEfoo/x",
+            "fs:read:$HOME/./x",
+            "fs:read:$HOME/a//b",
+            "fs:read:$HOME/notes/",
+            "fs:read:$HOME\\x",
             "fs:read:/etc/passwd",
             "fs:read:C:/Windows",
             "fs:read:$HOME/../x",
@@ -289,5 +341,36 @@ mod tests {
         assert!(!ok("/home/u/todo.txt.bak"));
         assert!(!ok("/home/u/.config/foo/../../.ssh/id_rsa"));
         assert!(!ok("/home/u/.ssh/id_rsa"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn matches_windows_paths_case_insensitively() {
+        let granted = [
+            Permission::parse("fs:read:$HOME/Notes/a.txt").unwrap(),
+            Permission::parse("fs:read:$HOME/Docs/*").unwrap(),
+            Permission::parse("fs:read:$HOME/Sub/**").unwrap(),
+        ];
+        let win_home = |name: &str| (name == "$HOME").then(|| PathBuf::from(r"\\?\C:\Users\Alice"));
+        assert!(allows_path(
+            &granted,
+            Path::new(r"\\?\c:\users\alice\notes\A.TXT"),
+            win_home
+        ));
+        assert!(allows_path(
+            &granted,
+            Path::new(r"\\?\C:\Users\Alice\docs\file.md"),
+            win_home
+        ));
+        assert!(allows_path(
+            &granted,
+            Path::new(r"\\?\C:\Users\Alice\sub\deep\item.json"),
+            win_home
+        ));
+        assert!(!allows_path(
+            &granted,
+            Path::new(r"\\?\C:\Users\Alice\other\A.TXT"),
+            win_home
+        ));
     }
 }

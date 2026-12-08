@@ -327,9 +327,21 @@ pub async fn plugin_install(
     source: String,
     id: String,
     approved: Vec<String>,
+    version: Option<String>,
+    sha256: Option<String>,
 ) -> Result<PluginInfo, String> {
     let handle = app.clone();
-    let info = blocking(move || install(&handle, &source, &id, &approved)).await?;
+    let info = blocking(move || {
+        install(
+            &handle,
+            &source,
+            &id,
+            &approved,
+            version.as_deref(),
+            sha256.as_deref(),
+        )
+    })
+    .await?;
     changed(&app);
     Ok(info)
 }
@@ -359,6 +371,8 @@ fn install(
     source_id: &str,
     id: &str,
     approved: &[String],
+    expected_version: Option<&str>,
+    expected_sha256: Option<&str>,
 ) -> Result<PluginInfo, String> {
     let plugins = app.state::<Plugins>();
     let _busy = plugins.busy.lock().unwrap();
@@ -387,6 +401,14 @@ fn install(
         .into_iter()
         .find(|p| p.id == id)
         .ok_or_else(|| format!("{} doesn't list '{id}' anymore", source.label))?;
+    if expected_version.is_some_and(|v| v != listing.version)
+        || expected_sha256.is_some_and(|h| !h.eq_ignore_ascii_case(&listing.sha256))
+    {
+        return Err(format!(
+            "'{id}' changed in {} while confirming; refresh and try again",
+            source.label
+        ));
+    }
     let bytes = net::download(&listing.package)?;
     package::verify_sha256(&bytes, &listing.sha256)?;
 
@@ -467,29 +489,42 @@ fn install(
         .ok_or_else(|| "installed, but didn't load".into())
 }
 
-/// Removes a plugin, its files and its storage.
+/// Removes a plugin, its files, its storage and its settings keys.
 #[tauri::command]
 pub async fn plugin_uninstall(app: AppHandle, id: String) -> Result<(), String> {
     manifest::check_plugin_id(&id)?;
     let handle = app.clone();
+    let removed_id = id.clone();
     blocking(move || {
         let plugins = handle.state::<Plugins>();
         let _busy = plugins.busy.lock().unwrap_or_else(|e| e.into_inner());
         let removed = {
             let mut registry = plugins.registry.lock().unwrap_or_else(|e| e.into_inner());
-            let removed = registry.installed.remove(&id);
+            let removed = registry.installed.remove(&removed_id);
             plugins.save(&registry)?;
             removed
         };
         // A folder in developer mode belongs to the developer: leave it.
         if removed.is_some_and(|p| p.dev_path.is_none()) {
-            let _ = std::fs::remove_dir_all(plugins.installed_dir().join(&id));
+            let _ = std::fs::remove_dir_all(plugins.installed_dir().join(&removed_id));
         }
-        let _ = std::fs::remove_file(plugins.data_path(&id));
+        let _ = std::fs::remove_file(plugins.data_path(&removed_id));
         plugins.refresh();
         Ok(())
     })
     .await?;
+    let enabled_key = format!("plugin.{id}.enabled");
+    let setting_prefix = format!("plugin.{id}.setting.");
+    let shortcut_prefix = format!("shortcut.plugin.{id}.");
+    let module_prefix = format!("module.plugin:{id}:");
+    let module_shortcut_prefix = format!("shortcut.module.plugin:{id}:");
+    crate::settings::remove_matching(&app, |k| {
+        k == enabled_key
+            || k.starts_with(&setting_prefix)
+            || k.starts_with(&shortcut_prefix)
+            || k.starts_with(&module_prefix)
+            || k.starts_with(&module_shortcut_prefix)
+    });
     changed(&app);
     Ok(())
 }
@@ -573,7 +608,30 @@ pub async fn plugin_pick_dev_folder() -> Option<String> {
 pub async fn plugins_reload(app: AppHandle) -> Result<(), String> {
     let handle = app.clone();
     blocking(move || {
-        handle.state::<Plugins>().refresh();
+        let plugins = handle.state::<Plugins>();
+        let _busy = plugins.busy.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut registry = plugins.registry.lock().unwrap_or_else(|e| e.into_inner());
+            let mut dirty = false;
+            for (id, info) in registry.installed.iter_mut() {
+                let Some(dir) = &info.dev_path else {
+                    continue;
+                };
+                if let Ok(files) = package::hash_dir(dir)
+                    && let Ok(manifest) = package::check_contents(dir, &files)
+                    && manifest.id == *id
+                    && (info.granted != manifest.permissions || info.version != manifest.version)
+                {
+                    info.granted = manifest.permissions;
+                    info.version = manifest.version;
+                    dirty = true;
+                }
+            }
+            if dirty {
+                let _ = plugins.save(&registry);
+            }
+        }
+        plugins.refresh();
         Ok(())
     })
     .await?;

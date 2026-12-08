@@ -81,7 +81,7 @@ pub fn run() {
             let providers = providers::registry();
             for provider in &providers {
                 if settings
-                    .get(&format!("module.{}.enabled", provider.id()))
+                    .get(&format!("module.{}.enabled", provider.enabled_key()))
                     .and_then(|v| v.as_bool())
                     == Some(false)
                 {
@@ -111,7 +111,13 @@ pub fn run() {
             display::spawn_placement(handle.clone());
 
             tray::setup(&handle)?;
-            tray::enable_autostart_on_first_run(&handle);
+            // Run first-run autostart setup and initial Store StartupTask sync off the main UI thread.
+            let autostart_handle = handle.clone();
+            std::thread::spawn(move || {
+                tray::enable_autostart_on_first_run(&autostart_handle);
+                let on = autostart::is_enabled(&autostart_handle);
+                tray::sync_autostart(&autostart_handle, on);
+            });
             updater::spawn(handle.clone());
             Ok(())
         })
@@ -159,13 +165,55 @@ pub fn run() {
             plugins::api::plugin_open_url,
             plugins::api::plugin_can_read_provider,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                providers::on_exit(app);
+            }
+        });
+}
+
+fn is_island_hidden(app: &AppHandle) -> bool {
+    if tray::is_hidden(app) {
+        return true;
+    }
+    let hide_in_fullscreen = app
+        .try_state::<settings::Settings>()
+        .and_then(|s| s.get("island.hideInFullscreen"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    hide_in_fullscreen && window::is_fullscreen_active(app.clone())
+}
+
+fn is_module_enabled(app: &AppHandle, id: &str) -> bool {
+    if let Some(plugin_id) = id
+        .strip_prefix("plugin:")
+        .and_then(|rest| rest.split_once(':'))
+        .map(|(p, _)| p)
+        && plugins::is_disabled(app, plugin_id)
+    {
+        return false;
+    }
+    app.try_state::<settings::Settings>()
+        .and_then(|s| s.get(&format!("module.{id}.enabled")))
+        .and_then(|v| v.as_bool())
+        != Some(false)
 }
 
 /// Brings the island forward on a page that takes the keyboard (`event` tells which).
 fn open_page(app: &AppHandle, event: &str) {
-    if tray::is_hidden(app) {
+    let target_module = match event {
+        "island://ask" => Some("ask"),
+        "island://find" => Some("find"),
+        _ => None,
+    };
+    if let Some(id) = target_module
+        && !is_module_enabled(app, id)
+    {
+        return;
+    }
+    if is_island_hidden(app) {
         return;
     }
     if let Some(win) = app.get_webview_window(window::ISLAND_LABEL) {
@@ -176,7 +224,7 @@ fn open_page(app: &AppHandle, event: &str) {
 }
 
 fn open_module(app: &AppHandle, id: &str) {
-    if tray::is_hidden(app) {
+    if !is_module_enabled(app, id) || is_island_hidden(app) {
         return;
     }
     if let Some(win) = app.get_webview_window(window::ISLAND_LABEL) {

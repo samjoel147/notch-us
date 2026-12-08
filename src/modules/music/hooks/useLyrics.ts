@@ -43,8 +43,19 @@ export function parseLrc(lrcText: string): LyricLine[] {
 	return result.sort((a, b) => a.timeMs - b.timeMs);
 }
 
+const MAX_LYRICS_CACHE = 40;
+const lyricsCache = new Map<string, { lines: LyricLine[]; plainLyrics?: string }>();
+
+function setCachedLyrics(key: string, value: { lines: LyricLine[]; plainLyrics?: string }) {
+	if (lyricsCache.size >= MAX_LYRICS_CACHE) {
+		const oldest = lyricsCache.keys().next().value;
+		if (oldest !== undefined) lyricsCache.delete(oldest);
+	}
+	lyricsCache.set(key, value);
+}
+
 /**
- * Automatically queries LRCLIB for synchronized lyrics of the active track
+ * Automatically queries LRCLIB for synchronized (or plain) lyrics of the active track
  * and returns the current synchronized lyric line matching live playback time.
  */
 export function useLyrics(music: MusicState | undefined, livePositionMs: number) {
@@ -61,8 +72,22 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 	const durationSeconds = music?.durationMs ? Math.round(music.durationMs / 1000) : 0;
 
 	useEffect(() => {
-		if (!trackTitle || !trackArtist) {
+		if (!trackTitle) {
 			setState({ track: "", artist: "", lines: [], loading: false, error: false });
+			return;
+		}
+
+		const cacheKey = `${trackTitle.toLowerCase()}|${trackArtist.toLowerCase()}|${durationSeconds}`;
+		const cached = lyricsCache.get(cacheKey);
+		if (cached) {
+			setState({
+				track: trackTitle,
+				artist: trackArtist,
+				lines: cached.lines,
+				plainLyrics: cached.plainLyrics,
+				loading: false,
+				error: false,
+			});
 			return;
 		}
 
@@ -71,35 +96,68 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 
 		const fetchLyrics = async () => {
 			try {
-				const params = new URLSearchParams({
-					track_name: trackTitle,
-					artist_name: trackArtist,
-				});
-				if (durationSeconds > 0) {
-					params.set("duration", durationSeconds.toString());
+				let record: { syncedLyrics?: string; plainLyrics?: string } | null = null;
+
+				if (trackArtist) {
+					const params = new URLSearchParams({
+						track_name: trackTitle,
+						artist_name: trackArtist,
+					});
+					if (durationSeconds > 0) {
+						params.set("duration", durationSeconds.toString());
+					}
+
+					let res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, { signal: controller.signal });
+					if (res.status === 404 && durationSeconds > 0) {
+						params.delete("duration");
+						res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, { signal: controller.signal });
+					}
+					if (res.ok) {
+						record = (await res.json()) as { syncedLyrics?: string; plainLyrics?: string };
+					}
 				}
 
-				let res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, { signal: controller.signal });
-				if (res.status === 404 && durationSeconds > 0) {
-					params.delete("duration");
-					res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, { signal: controller.signal });
-				}
-				if (!res.ok) {
-					if (!controller.signal.aborted) {
-						setState({ track: trackTitle, artist: trackArtist, lines: [], loading: false, error: true });
+				if (!record) {
+					const searchParams = new URLSearchParams({ track_name: trackTitle });
+					if (trackArtist) searchParams.set("artist_name", trackArtist);
+					const searchRes = await fetch(`https://lrclib.net/api/search?${searchParams.toString()}`, {
+						signal: controller.signal,
+					});
+					if (searchRes.ok) {
+						const list = (await searchRes.json()) as Array<{
+							syncedLyrics?: string;
+							plainLyrics?: string;
+							duration?: number;
+						}>;
+						if (Array.isArray(list) && list.length > 0) {
+							record =
+								list.find(
+									(item) =>
+										Boolean(item.syncedLyrics) &&
+										(durationSeconds === 0 || !item.duration || Math.abs(item.duration - durationSeconds) <= 6),
+								) ??
+								list.find((item) => Boolean(item.syncedLyrics)) ??
+								list.find((item) => Boolean(item.plainLyrics)) ??
+								null;
+						}
 					}
+				}
+
+				if (controller.signal.aborted) return;
+
+				if (!record) {
+					setState({ track: trackTitle, artist: trackArtist, lines: [], loading: false, error: true });
 					return;
 				}
 
-				const data = await res.json();
-				if (controller.signal.aborted) return;
-
-				const parsedLines = data.syncedLyrics ? parseLrc(data.syncedLyrics) : [];
+				const parsedLines = record.syncedLyrics ? parseLrc(record.syncedLyrics) : [];
+				const plainLyrics = record.plainLyrics?.trim() || undefined;
+				setCachedLyrics(cacheKey, { lines: parsedLines, plainLyrics });
 				setState({
 					track: trackTitle,
 					artist: trackArtist,
 					lines: parsedLines,
-					plainLyrics: data.plainLyrics || undefined,
+					plainLyrics,
 					loading: false,
 					error: false,
 				});
@@ -129,10 +187,13 @@ export function useLyrics(music: MusicState | undefined, livePositionMs: number)
 	const currentLine = activeIndex >= 0 ? (state.lines[activeIndex]?.text ?? null) : null;
 
 	return {
-		hasLyrics: state.lines.length > 0,
+		hasLyrics: state.lines.length > 0 || Boolean(state.plainLyrics),
+		hasSyncedLyrics: state.lines.length > 0,
 		activeIndex,
 		currentLine,
 		lines: state.lines,
+		plainLyrics: state.plainLyrics,
 		loading: state.loading,
+		error: state.error,
 	};
 }

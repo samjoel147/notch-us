@@ -12,6 +12,7 @@
 	"compact": { "due": "Hora de beber água" },
 	"panel": {
 		"title": "Monitor de Hidratação",
+		"goalMet": "🎉 Meta diária atingida!",
 		"today": "copos hoje",
 		"due": "Hora de beber água!",
 		"drink": "+1 Copo",

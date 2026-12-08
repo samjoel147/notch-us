@@ -14,6 +14,12 @@ function render() {
 	});
 }
 
+async function persist(next) {
+	count = next;
+	await island.storage.set("count", count);
+	render();
+}
+
 async function set(next) {
 	count = next;
 	await island.state.set({ count });
@@ -23,7 +29,7 @@ async function set(next) {
 
 // The panel asks for changes through the shared state.
 island.state.subscribe((value) => {
-	if (value && value.count !== count) set(value.count);
+	if (value && value.count !== count) void persist(value.count);
 });
 island.settings.subscribe(render);
 island.onShortcut((id) => {

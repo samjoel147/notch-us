@@ -9,8 +9,8 @@ export type GlowIntensity = "off" | "subtle" | "vibrant" | "immersive";
 export const musicSettings = {
 	ambientScene: {
 		key: "music.ambientScene",
-		label: "music.ambientGlow.label",
-		description: "music.ambientGlow.desc",
+		label: "music.ambientScene.label",
+		description: "music.ambientScene.desc",
 		default: "aurora" as AmbientSceneId,
 	} satisfies SettingDef<AmbientSceneId>,
 	material: {

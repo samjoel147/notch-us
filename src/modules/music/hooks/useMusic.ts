@@ -76,18 +76,20 @@ export function useMusic() {
 	const music = useProvider<MusicState>(MUSIC_PROVIDER);
 	const [, force] = useState(0);
 
-	useEffect(() => {
-		if (music?.playing) {
-			sharedLastPlayingAt = Date.now();
-		} else if (music?.available && sharedLastPlayingAt === 0) {
-			sharedLastPlayingAt = Date.now();
-		}
-	}, [music?.available, music?.playing]);
+	// Keep pause anchor fresh while playing, and initialize synchronously on paused mount.
+	if (music?.playing) {
+		sharedLastPlayingAt = Date.now();
+	} else if (music?.available && sharedLastPlayingAt === 0) {
+		sharedLastPlayingAt = Date.now();
+	} else if (!music?.available) {
+		sharedLastPlayingAt = 0;
+	}
 
 	// Re-render when the pause grace period runs out.
 	useEffect(() => {
 		if (!music?.available || music.playing) return;
-		const anchor = sharedLastPlayingAt || Date.now();
+		const anchor = sharedLastPlayingAt;
+		if (anchor <= 0) return;
 		const left = PAUSE_GRACE_MS - (Date.now() - anchor);
 		if (left <= 0) return;
 		const t = window.setTimeout(() => force((n) => n + 1), left + 50);
@@ -107,7 +109,7 @@ export function useLivePosition(music: MusicState | undefined) {
 	useEffect(() => {
 		setNow(Date.now());
 		if (!music?.playing) return;
-		const t = window.setInterval(() => setNow(Date.now()), 250);
+		const t = window.setInterval(() => setNow(Date.now()), 1000);
 		return () => window.clearInterval(t);
 	}, [music?.playing, music?.positionAt]);
 

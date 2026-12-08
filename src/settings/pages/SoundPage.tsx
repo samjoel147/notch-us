@@ -1,6 +1,7 @@
 import { Volume2Icon } from "lucide-react";
 import { Card, Row } from "../../components/ui/card";
 import { Select } from "../../components/ui/form";
+import { isTauri } from "../../core/bridge";
 import { useT } from "../../core/i18n";
 import { readSetting, soundSettings } from "../../core/settings";
 import { setAudioDevice, useMusic } from "../../modules/music/hooks/useMusic";
@@ -19,13 +20,13 @@ export function SoundPage({ values }: { values: Record<string, unknown> }) {
 	const alertVolume = readSetting(values, soundSettings.volume);
 
 	const handleDeviceChange = (deviceId: string) => {
-		if (deviceId === "default") return;
+		if (!isTauri || deviceId === "default") return;
 		setAudioDevice(deviceId).catch(() => {});
 	};
 
 	return (
 		<>
-			<Title icon={<Volume2Icon size={20} />}>{t("sound.title") || "Sound & Haptics"}</Title>
+			<Title icon={<Volume2Icon size={20} />}>{t("sound.title")}</Title>
 
 			<Card>
 				<ToggleRow def={soundSettings.enabled} value={soundEnabled} />
@@ -48,22 +49,17 @@ export function SoundPage({ values }: { values: Record<string, unknown> }) {
 
 			{devices.length > 0 && (
 				<Card>
-					<Row
-						as="label"
-						label={t("sound.outputDevice.label") || "Audio Output Device"}
-						desc={
-							t("sound.outputDevice.desc") || "Select the default playback device for island notifications and audio."
-						}
-					>
+					<Row as="label" label={t("sound.outputDevice.label")} desc={t("sound.outputDevice.desc")} disabled={!isTauri}>
 						<Select
 							value={selectedDevice}
 							onChange={(e) => handleDeviceChange(e.target.value)}
-							disabled={!soundEnabled}
+							disabled={!isTauri || devices.length === 0}
 						>
-							<option value="default">{t("sound.outputDevice.systemDefault") || "System Default"}</option>
+							{!currentDefault && <option value="default">{t("sound.outputDevice.systemDefault")}</option>}
 							{devices.map((d) => (
 								<option key={d.id} value={d.id}>
-									{d.name} {d.isDefault ? " (Active)" : ""}
+									{d.name}
+									{d.isDefault ? ` (${t("sound.outputDevice.active")})` : ""}
 								</option>
 							))}
 						</Select>

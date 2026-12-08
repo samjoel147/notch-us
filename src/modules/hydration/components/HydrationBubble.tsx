@@ -11,12 +11,21 @@ function remainingLabel(deadline: number, now: number) {
 }
 
 /** Persistent countdown shown in the ambient bubble slot. */
-export function HydrationBubble({ deadline, due }: { deadline: number | null; due: boolean }) {
+export function HydrationBubble({
+	deadline,
+	due,
+	paused,
+}: {
+	deadline: number | null;
+	due: boolean;
+	paused?: boolean;
+}) {
 	const now = useNow(1000, !!deadline && !due);
 	return (
 		<span
 			className={cn(
 				"grid h-8.5 min-w-8.5 place-items-center rounded-full px-0.5 text-[10px] font-[750] tracking-[-0.04em] text-[#82ddf3] tabular-nums",
+				paused && !due && "opacity-65",
 				due && "animate-hydration-pulse bg-[rgba(69,196,230,0.18)] text-white",
 			)}
 		>

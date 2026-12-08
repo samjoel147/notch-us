@@ -6,6 +6,9 @@ export type MessagingPlatformId =
 	| "slack"
 	| "discord"
 	| "phone"
+	| "outlook"
+	| "mail"
+	| "thunderbird"
 	| "generic";
 
 export interface MessagingPlatform {
@@ -91,12 +94,39 @@ export const PLATFORMS: Record<MessagingPlatformId, MessagingPlatform> = {
 		protocolScheme: "ms-phone:",
 		defaultSuggestions: ["OK", "Yes", "No", "Call you later"],
 	},
+	outlook: {
+		id: "outlook",
+		name: "Outlook",
+		brandColor: "#0078D4",
+		glowColor: "rgba(0, 120, 212, 0.4)",
+		canQuickReply: true,
+		protocolScheme: "mailto:",
+		defaultSuggestions: ["Thanks!", "Received, will reply soon", "Sounds good"],
+	},
+	mail: {
+		id: "mail",
+		name: "Mail",
+		brandColor: "#0078D4",
+		glowColor: "rgba(0, 120, 212, 0.4)",
+		canQuickReply: true,
+		protocolScheme: "mailto:",
+		defaultSuggestions: ["Thanks!", "Received, will reply soon", "Sounds good"],
+	},
+	thunderbird: {
+		id: "thunderbird",
+		name: "Thunderbird",
+		brandColor: "#0A84FF",
+		glowColor: "rgba(10, 132, 255, 0.4)",
+		canQuickReply: true,
+		protocolScheme: "mailto:",
+		defaultSuggestions: ["Thanks!", "Received, will reply soon", "Sounds good"],
+	},
 	generic: {
 		id: "generic",
 		name: "Notification",
 		brandColor: "#0A84FF",
 		glowColor: "rgba(10, 132, 255, 0.35)",
-		canQuickReply: true,
+		canQuickReply: false,
 		defaultSuggestions: ["OK", "Received", "Thanks"],
 	},
 };
@@ -126,6 +156,15 @@ export function identifyPlatform(app: string, aumid: string): MessagingPlatform 
 	}
 	if (aumidLower.includes("phonelink") || aumidLower.includes("yourphone") || appLower.includes("phone link")) {
 		return PLATFORMS.phone;
+	}
+	if (aumidLower.includes("outlook") || aumidLower.includes("olk") || appLower.includes("outlook")) {
+		return PLATFORMS.outlook;
+	}
+	if (aumidLower.includes("microsoft.windowscommunicationsapps") || appLower === "mail") {
+		return PLATFORMS.mail;
+	}
+	if (aumidLower.includes("thunderbird") || appLower.includes("thunderbird")) {
+		return PLATFORMS.thunderbird;
 	}
 
 	return {

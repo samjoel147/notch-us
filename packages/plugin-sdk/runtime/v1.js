@@ -81,6 +81,57 @@
 		return () => set.delete(callback);
 	}
 
+	const providerCache = new Map();
+
+	function subscribeProvider(id, callback) {
+		const eventName = `provider:${id}`;
+		const existing = listeners.get(eventName);
+		const first = !existing || existing.size === 0;
+		let active = true;
+		let set = existing;
+		if (!set) {
+			set = new Set();
+			listeners.set(eventName, set);
+		}
+		set.add(callback);
+
+		if (first) {
+			call("providers.subscribe", { id }).catch((e) => {
+				if (active) {
+					active = false;
+					set.delete(callback);
+					if (set.size === 0) providerCache.delete(id);
+				}
+				// Surface permission/provider failure instead of swallowing it silently.
+				queueMicrotask(() => {
+					throw e;
+				});
+			});
+		} else if (providerCache.has(id)) {
+			const cached = providerCache.get(id);
+			queueMicrotask(() => {
+				if (active && listeners.get(eventName)?.has(callback)) {
+					try {
+						callback(cached);
+					} catch (e) {
+						console.error(`[island] ${eventName} listener failed`, e);
+					}
+				}
+			});
+		}
+
+		return () => {
+			if (!active) return;
+			active = false;
+			const current = listeners.get(eventName);
+			if (!current) return;
+			current.delete(callback);
+			if (current.size === 0) {
+				providerCache.delete(id);
+				call("providers.unsubscribe", { id }).catch(() => {});
+			}
+		};
+	}
 	function emit(name, data) {
 		for (const callback of listeners.get(name) ?? []) {
 			try {
@@ -131,6 +182,8 @@
 					info.settings = msg.data;
 				} else if (msg.name === "state") {
 					info.state = msg.data;
+				} else if (msg.name.startsWith("provider:")) {
+					providerCache.set(msg.name.slice(9), msg.data);
 				}
 				{
 					const data = msg.name === "locale" ? msg.data.locale : msg.data;
@@ -165,7 +218,11 @@
 		let body = init.body;
 		let bodyBase64 = false;
 		if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
-			body = encodeBase64(new Uint8Array(body instanceof ArrayBuffer ? body : body.buffer));
+			const bytes =
+				body instanceof ArrayBuffer
+					? new Uint8Array(body)
+					: new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+			body = encodeBase64(bytes);
 			bodyBase64 = true;
 		} else if (body !== undefined && body !== null && typeof body !== "string") {
 			body = JSON.stringify(body);
@@ -218,10 +275,10 @@
 		/** State shared by the plugin's background and panels. */
 		state: Object.freeze({
 			get: () => info.state,
-			set(value) {
+			async set(value) {
+				await call("state.set", { value });
 				info.state = value;
 				emit("state", value);
-				return call("state.set", { value });
 			},
 			subscribe: (callback) => on("state", callback),
 		}),
@@ -230,7 +287,12 @@
 		settings: Object.freeze({
 			get: (key) => info.settings[key],
 			all: () => ({ ...info.settings }),
-			set: (key, value) => call("settings.set", { key, value }),
+			async set(key, value) {
+				const next = await call("settings.set", { key, value });
+				if (next && typeof next === "object") {
+					info.settings = next;
+				}
+			},
 			subscribe: (callback) => on("settings", callback),
 		}),
 
@@ -275,10 +337,7 @@
 		/** Built-in providers' state (`provider:<id>` permission). */
 		providers: Object.freeze({
 			get: (id) => call("providers.get", { id }),
-			subscribe(id, callback) {
-				call("providers.subscribe", { id }).catch((e) => console.error("[island]", e));
-				return on(`provider:${id}`, callback);
-			},
+			subscribe: (id, callback) => subscribeProvider(id, callback),
 		}),
 	});
 

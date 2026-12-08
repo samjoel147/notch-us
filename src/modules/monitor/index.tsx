@@ -9,6 +9,7 @@ import { useSetting } from "../../core/settings";
 import type { IslandModule, ModuleView } from "../../core/types";
 import { MonitorBubble } from "./components/MonitorBubble";
 import { MonitorPanel } from "./components/MonitorPanel";
+import { MonitorSettings } from "./components/MonitorSettings";
 import { systemMonitorSettings, systemMonitorToggleSettings } from "./settings";
 import { MONITOR_GREEN, MONITOR_PROVIDER, type MonitorState } from "./types";
 
@@ -17,6 +18,7 @@ export const monitorModule: IslandModule = {
 	title: "monitor.title",
 	settingsIcon: <ActivityIcon size={14} />,
 	settings: systemMonitorToggleSettings,
+	SettingsSection: MonitorSettings,
 	useView(): ModuleView {
 		const state = useProvider<MonitorState>(MONITOR_PROVIDER);
 		const showBubble = useSetting(systemMonitorSettings.showBubble);

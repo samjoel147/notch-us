@@ -34,8 +34,10 @@ const TYPES: Record<string, string> = {
 };
 
 interface Package {
+	id: string;
 	dir: string;
-	manifest: Record<string, unknown>;
+	manifest: Record<string, unknown> | null;
+	parseError?: string;
 }
 
 /** Every example whose folder (or `dist/`) holds a `plugin.json`. */
@@ -47,8 +49,23 @@ function packages(): Map<string, Package> {
 		for (const candidate of [join(dir, name), join(dir, name, "dist")]) {
 			const file = join(candidate, "plugin.json");
 			if (!existsSync(file)) continue;
-			const manifest = JSON.parse(readFileSync(file, "utf8"));
-			found.set(manifest.id, { dir: candidate, manifest });
+			try {
+				const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+				if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+					found.set(name, { id: name, dir: candidate, manifest: null, parseError: "plugin.json: must be an object" });
+				} else {
+					const manifest = parsed as Record<string, unknown>;
+					const id = typeof manifest.id === "string" && manifest.id ? manifest.id : name;
+					found.set(id, { id, dir: candidate, manifest });
+				}
+			} catch (e) {
+				found.set(name, {
+					id: name,
+					dir: candidate,
+					manifest: null,
+					parseError: `plugin.json: ${e instanceof Error ? e.message : String(e)}`,
+				});
+			}
 			break;
 		}
 	}
@@ -69,14 +86,21 @@ function messages(dir: string) {
 	const locales = join(dir, "locales");
 	if (!existsSync(locales)) return out;
 	for (const file of readdirSync(locales).filter((f) => f.endsWith(".json"))) {
-		out[file.slice(0, -5)] = flatten(JSON.parse(readFileSync(join(locales, file), "utf8")));
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(join(locales, file), "utf8"));
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				out[file.slice(0, -5)] = flatten(parsed as Record<string, unknown>);
+			}
+		} catch {
+			// Invalid locale JSON is reported by `validate(dir)`.
+		}
 	}
 	return out;
 }
 
 function withSdk(html: string) {
 	const tags = `<link rel="stylesheet" href="/__sdk/${SDK_MAJOR}.css"><script src="/__sdk/${SDK_MAJOR}.js"></script>`;
-	const head = html.match(/<head[^>]*>/i);
+	const head = html.match(/<head(?=>|\s)[^>]*>/i);
 	if (head?.index !== undefined) {
 		const at = head.index + head[0].length;
 		return html.slice(0, at) + tags + html.slice(at);
@@ -131,7 +155,22 @@ export function islandPlugins(): Plugin {
 
 				const rest = path.slice("/__plugins/".length);
 				if (rest === "__list.json") {
-					const list = [...packages().values()].map(({ dir, manifest }) => {
+					const list = [...packages().values()].map(({ id, dir, manifest, parseError }) => {
+						if (!manifest || parseError) {
+							return {
+								id,
+								version: "0.0.0",
+								manifest: null,
+								messages: messages(dir),
+								source: null,
+								dev: true,
+								devPath: dir,
+								granted: [],
+								installedAt: 0,
+								problem: "invalid",
+								error: parseError ?? "invalid plugin.json",
+							};
+						}
 						// Same checks as the app, so the preview doesn't run what the app would refuse.
 						const { errors } = validate(dir) as { errors: string[] };
 						return {
@@ -162,13 +201,18 @@ export function islandPlugins(): Plugin {
 				const name = parts.join("/");
 				const policy = csp(origin, id);
 				if (name === "__background.html") {
-					const background = pkg.manifest.background as string | undefined;
+					const background = pkg.manifest?.background as string | undefined;
 					if (!background) return send(res, 404, "text/plain", "no background");
 					if (!background.endsWith(".html")) {
 						const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><script type="module" src="./${background}"></script></body></html>`;
 						return send(res, 200, TYPES[".html"], withSdk(html), policy);
 					}
-					parts.splice(0, parts.length, ...background.split("/"));
+					res.statusCode = 302;
+					res.setHeader("Location", `/__plugins/${encodeURIComponent(id)}/${background}`);
+					res.setHeader("Cache-Control", "no-store");
+					res.setHeader("Access-Control-Allow-Origin", "*");
+					res.end();
+					return;
 				}
 				const file = resolve(pkg.dir, ...parts);
 				if (!file.startsWith(pkg.dir + sep) || !existsSync(file) || !statSync(file).isFile()) {

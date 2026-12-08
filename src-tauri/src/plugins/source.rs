@@ -2,12 +2,13 @@
 //! `island-plugins.json` index that lists one or more plugins, each with the
 //! URL and SHA-256 of its package. See `docs/plugins/publishing.md`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use super::manifest::{Version, parse_sdk};
+use super::permissions::Permission;
 
 /// File name of the index at the root of a source repository.
 pub const INDEX_FILE: &str = "island-plugins.json";
@@ -166,15 +167,18 @@ impl Index {
             ));
         }
         let base = Url::parse(index_url).map_err(|e| e.to_string())?;
-        index
-            .plugins
-            .retain_mut(|listing| match listing.normalize(&base) {
-                Ok(()) => true,
-                Err(e) => {
-                    log::warn!("{index_url}: skipping '{}': {e}", listing.id);
-                    false
-                }
-            });
+        let mut seen = HashSet::new();
+        index.plugins.retain_mut(|listing| {
+            if let Err(e) = listing.normalize(&base) {
+                log::warn!("{index_url}: skipping '{}': {e}", listing.id);
+                return false;
+            }
+            if !seen.insert(listing.id.clone()) {
+                log::warn!("{index_url}: skipping duplicate '{}'", listing.id);
+                return false;
+            }
+            true
+        });
         Ok(index)
     }
 }
@@ -186,6 +190,9 @@ impl Listing {
         parse_sdk(&self.sdk).ok_or("bad sdk")?;
         if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("sha256 must be 64 hex digits".into());
+        }
+        for permission in &self.permissions {
+            Permission::parse(permission)?;
         }
         self.sha256.make_ascii_lowercase();
         self.package = resolve(base, &self.package)?;
@@ -297,16 +304,23 @@ mod tests {
     fn drops_broken_listings() {
         let mut bad_hash = listing("a.zip");
         bad_hash["sha256"] = "xyz".into();
+        let mut bad_perm = listing("b.zip");
+        bad_perm["id"] = "bad-perm".into();
+        bad_perm["permissions"] = serde_json::json!(["fs:read:$HOME"]);
+        let dup = listing("https://github.com/o/r/releases/download/v1/dup.zip");
         let text = serde_json::json!({
             "schema": 1,
             "plugins": [
                 listing("https://github.com/o/r/releases/download/v1/a.zip"),
+                dup,
                 listing("http://insecure.example/a.zip"),
                 bad_hash,
+                bad_perm,
             ],
         });
         let index = Index::parse(&text.to_string(), INDEX_URL).unwrap();
         assert_eq!(index.plugins.len(), 1);
+        assert!(index.plugins[0].package.ends_with("/a.zip"));
     }
 
     #[test]

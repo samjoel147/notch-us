@@ -1,12 +1,18 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useAppearance } from "../../../core/appearance";
-import { useSetting } from "../../../core/settings";
+import { type SettingDef, useSetting } from "../../../core/settings";
 import { normalizeMediaSession } from "../core/MediaSessionNormalizer";
 import { useAccentColor } from "../hooks/useAccentColor";
-import { useMusic } from "../hooks/useMusic";
+import { type MusicState, useMusic } from "../hooks/useMusic";
 import { getProviderDefinition } from "../providers/registry";
 import { musicSettings } from "../settings";
-import { useMusicTheme } from "../themes/theme.provider";
+import { MusicThemeProvider, useMusicTheme } from "../themes/theme.provider";
+
+const musicModuleEnabled: SettingDef<boolean> = {
+	key: "module.music.enabled",
+	label: "music.title",
+	default: true,
+};
 
 /**
  * Ambient Rhythm Aura: A soft, breathing radial glow blooming behind
@@ -14,19 +20,52 @@ import { useMusicTheme } from "../themes/theme.provider";
  * by the active album artwork palette (20% atmospheric lighting rule).
  */
 export function RhythmAura() {
+	const enabled = useSetting(musicModuleEnabled);
 	const { music } = useMusic();
+	const accent = useAccentColor(music?.thumbnail);
+
+	if (!enabled) return null;
+
+	const session = normalizeMediaSession(music, 0);
+	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
+
+	return (
+		<MusicThemeProvider
+			providerBrandColor={provider.brandColor}
+			providerGlowColor={provider.glowColor}
+			artworkVibrant={accent || undefined}
+			isPlaying={!!music?.playing}
+		>
+			<RhythmAuraContent
+				music={music}
+				accent={accent}
+				providerBrandColor={provider.brandColor}
+				providerId={provider.id}
+			/>
+		</MusicThemeProvider>
+	);
+}
+
+function RhythmAuraContent({
+	music,
+	accent,
+	providerBrandColor,
+	providerId,
+}: {
+	music: MusicState | undefined;
+	accent: string;
+	providerBrandColor: string;
+	providerId: string;
+}) {
 	const look = useAppearance();
 	const ambientEnabled = useSetting(musicSettings.ambientGlow);
 	const glowSetting = useSetting(musicSettings.glowIntensity) || "vibrant";
-	const accent = useAccentColor(music?.thumbnail);
 	const theme = useMusicTheme();
 
 	const isPlaying = !!music?.playing && !!music.title;
 	const showAura = ambientEnabled && glowSetting !== "off" && isPlaying;
 
-	const session = normalizeMediaSession(music, 0);
-	const provider = getProviderDefinition(session?.source.providerId ?? "generic");
-	const glowColor = accent || (provider.id !== "generic" ? provider.brandColor : theme.accentPrimary) || "#007aff";
+	const glowColor = accent || (providerId !== "generic" ? providerBrandColor : theme.accentPrimary) || "#007aff";
 
 	const isLight = look.theme === "light" || look.theme === "glass-light";
 

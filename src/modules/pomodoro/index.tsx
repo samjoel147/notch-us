@@ -77,7 +77,11 @@ export const pomodoroModule: IslandModule = {
 							),
 							right: (
 								<span className="text-[12px] font-bold tabular-nums" style={{ color: accent }}>
-									{timer.done ? t("pomodoro.compact.takeBreak") : formatMinutesSeconds(timer.remaining)}
+									{timer.done
+										? isWork
+											? t("pomodoro.actions.start")
+											: t("pomodoro.compact.takeBreak")
+										: formatMinutesSeconds(timer.remaining)}
 								</span>
 							),
 							width: 275,
@@ -87,6 +91,7 @@ export const pomodoroModule: IslandModule = {
 			expanded: (
 				<PomodoroPanel
 					timer={timer}
+					roundsBeforeLong={roundsBeforeLong}
 					onStart={start}
 					onPause={pause}
 					onReset={reset}

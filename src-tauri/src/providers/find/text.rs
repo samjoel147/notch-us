@@ -50,28 +50,68 @@ pub struct Found {
     pub monitor: usize,
 }
 
-/// One char, lowercase and without its accent ("Ã" → "a").
-pub fn fold(c: char) -> char {
-    match c.to_lowercase().next().unwrap_or(c) {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-        'ç' => 'c',
-        'è' | 'é' | 'ê' | 'ë' => 'e',
-        'ì' | 'í' | 'î' | 'ï' => 'i',
-        'ñ' => 'n',
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-        'ù' | 'ú' | 'û' | 'ü' => 'u',
-        'ý' | 'ÿ' => 'y',
-        other => other,
+fn fold_into(c: char, out: &mut Vec<char>, owner: Option<(usize, usize)>, owners: &mut Vec<Option<(usize, usize)>>) {
+    for lc in c.to_lowercase() {
+        // Strip Unicode combining diacritical marks (e.g. from decomposed chars or 'İ' -> "i\u{307}").
+        if matches!(lc, '\u{0300}'..='\u{036F}' | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}') {
+            continue;
+        }
+        let expanded = match lc {
+            'æ' => "ae",
+            'œ' => "oe",
+            'ß' => "ss",
+            'ĳ' => "ij",
+            'ﬁ' => "fi",
+            'ﬂ' => "fl",
+            _ => "",
+        };
+        if !expanded.is_empty() {
+            for ec in expanded.chars() {
+                out.push(ec);
+                owners.push(owner);
+            }
+            continue;
+        }
+        let folded = match lc {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ȁ' | 'ȃ' => 'a',
+            'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => 'c',
+            'ď' | 'đ' | 'ð' => 'd',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ȅ' | 'ȇ' => 'e',
+            'ĝ' | 'ğ' | 'ġ' | 'ģ' => 'g',
+            'ĥ' | 'ħ' => 'h',
+            'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' => 'i',
+            'ĵ' => 'j',
+            'ķ' => 'k',
+            'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => 'l',
+            'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ǒ' | 'ȍ' | 'ȏ' => 'o',
+            'ŕ' | 'ŗ' | 'ř' => 'r',
+            'ś' | 'ŝ' | 'ş' | 'š' => 's',
+            'ţ' | 'ť' | 'ŧ' => 't',
+            'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ǔ' => 'u',
+            'ŵ' => 'w',
+            'ý' | 'ÿ' | 'ŷ' => 'y',
+            'ź' | 'ż' | 'ž' => 'z',
+            other => other,
+        };
+        out.push(folded);
+        owners.push(owner);
     }
 }
 
 /// The query as it is matched: folded, with single spaces between words.
 fn normalize(query: &str) -> Vec<char> {
-    let words: Vec<String> = query
-        .split_whitespace()
-        .map(|w| w.chars().map(fold).collect())
-        .collect();
-    words.join(" ").chars().collect()
+    let mut out = Vec::new();
+    let mut dummy_owners = Vec::new();
+    for (i, w) in query.split_whitespace().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        for c in w.chars() {
+            fold_into(c, &mut out, None, &mut dummy_owners);
+        }
+    }
+    out
 }
 
 /// Every match of `query`, line by line (the lines come in reading order).
@@ -91,8 +131,7 @@ pub fn find(lines: &[Line], query: &str) -> Vec<Found> {
                 owners.push(None);
             }
             for (j, c) in word.text.chars().enumerate() {
-                chars.push(fold(c));
-                owners.push(Some((i, j)));
+                fold_into(c, &mut chars, Some((i, j)), &mut owners);
             }
         }
         let mut start = 0;
@@ -231,5 +270,23 @@ mod tests {
     fn nothing_typed_finds_nothing() {
         let lines = [line(0, 0.0, &[("text", 0.0, 40.0)])];
         assert!(find(&lines, "   ").is_empty());
+    }
+
+    #[test]
+    fn folds_unicode_expansions_and_extended_latin() {
+        let lines = [line(
+            0,
+            0.0,
+            &[
+                ("İstanbul", 0.0, 80.0),
+                ("Straße", 90.0, 60.0),
+                ("Łódź", 160.0, 40.0),
+                ("Český", 210.0, 50.0),
+            ],
+        )];
+        assert_eq!(find(&lines, "istanbul").len(), 1);
+        assert_eq!(find(&lines, "strasse").len(), 1);
+        assert_eq!(find(&lines, "lodz").len(), 1);
+        assert_eq!(find(&lines, "cesky").len(), 1);
     }
 }

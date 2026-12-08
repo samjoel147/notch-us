@@ -30,6 +30,10 @@ const TOKEN_TARGET: &str = "dynamic-island:github";
 const REPOS_KEY: &str = "github.repos";
 const ENABLED_KEY: &str = "module.github.enabled";
 const POLL_MS: u64 = 5 * 60 * 1000;
+/// Matches `NEW_ISSUE_MS` in `src/modules/github/repo.ts`.
+const NEW_ISSUE_MS: u64 = 15 * 60 * 1000;
+/// Re-check `gh auth token` at most this often unless auth changes.
+const GH_CACHE_MS: u64 = 15 * 60 * 1000;
 /// Manual refreshes closer than this to the last round are ignored.
 const MIN_REFRESH_GAP_MS: u64 = 20_000;
 const MAX_REPOS: usize = 30;
@@ -115,6 +119,7 @@ impl Provider for GithubProvider {
                 signature: String::new(),
                 last_round: 0,
                 auth_dirty: true,
+                gh_cache: None,
             };
             let mut next_at = 0u64;
             loop {
@@ -134,7 +139,10 @@ impl Provider for GithubProvider {
                     {
                         continue;
                     }
-                    Some(Wake::Auth) => w.auth_dirty = true,
+                    Some(Wake::Auth) => {
+                        w.auth_dirty = true;
+                        w.gh_cache = None;
+                    }
                     _ => {}
                 }
                 w.signature = signature;
@@ -184,6 +192,8 @@ struct Worker {
     signature: String,
     last_round: u64,
     auth_dirty: bool,
+    /// Cached `(gh_token, fetched_at_ms)` to avoid spawning `gh` every poll round.
+    gh_cache: Option<(Option<String>, u64)>,
 }
 
 impl Worker {
@@ -214,10 +224,34 @@ impl Worker {
         self.hub.publish(ID, &self.state);
     }
 
+    fn resolve_token(&mut self) -> (Option<String>, Auth) {
+        if let Some(t) = credentials::read(TOKEN_TARGET) {
+            return (Some(t), Auth::Token);
+        }
+        let now = now_ms();
+        let cached = self
+            .gh_cache
+            .as_ref()
+            .filter(|(_, at)| now.saturating_sub(*at) < GH_CACHE_MS)
+            .map(|(t, _)| t.clone());
+        let token = match cached {
+            Some(t) => t,
+            None => {
+                let t = gh_token();
+                self.gh_cache = Some((t.clone(), now));
+                t
+            }
+        };
+        if let Some(t) = token {
+            return (Some(t), Auth::Gh);
+        }
+        (None, Auth::None)
+    }
+
     fn round(&mut self, repos: &[String]) {
         self.last_round = now_ms();
-        let (mut token, auth) = resolve_token();
-        if auth != self.state.auth {
+        let (mut token, auth) = self.resolve_token();
+        if auth != self.state.auth || self.state.auth_error {
             self.auth_dirty = true;
         }
         self.state.auth = auth;
@@ -264,14 +298,25 @@ impl Worker {
         if self.state.rate_limited_until.is_some_and(|t| t <= now_ms()) {
             self.state.rate_limited_until = None;
         }
+        if self
+            .state
+            .new_issue
+            .as_ref()
+            .is_some_and(|ni| now_ms().saturating_sub(ni.seen_at) >= NEW_ISSUE_MS)
+        {
+            self.state.new_issue = None;
+        }
         self.state.loading = true;
         self.publish();
 
         let mut fetched_any = false;
-        self.state.new_issue = None;
+        let pace = Duration::from_millis(if token.is_some() { 300 } else { 1000 });
         for i in 0..self.state.repos.len() {
             if self.state.rate_limited_until.is_some() {
                 break;
+            }
+            if i > 0 {
+                std::thread::sleep(pace);
             }
             let name = self.state.repos[i].name.clone();
             match api::repo_issues(&name, token.as_deref()) {
@@ -299,6 +344,7 @@ impl Worker {
                 Err(e) => {
                     if matches!(e, api::Error::Unauthorized) && token.is_some() {
                         self.state.auth_error = true;
+                        token = None;
                     }
                     self.state.repos[i].error = Some(e.code());
                 }
@@ -322,16 +368,6 @@ fn valid_repo(r: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
     };
     matches!(r.split_once('/'), Some((owner, name)) if ok(owner) && ok(name))
-}
-
-fn resolve_token() -> (Option<String>, Auth) {
-    if let Some(t) = credentials::read(TOKEN_TARGET) {
-        return (Some(t), Auth::Token);
-    }
-    if let Some(t) = gh_token() {
-        return (Some(t), Auth::Gh);
-    }
-    (None, Auth::None)
 }
 
 /// Token of a logged-in GitHub CLI, if installed.

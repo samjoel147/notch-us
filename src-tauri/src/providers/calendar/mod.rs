@@ -265,6 +265,14 @@ impl Provider for CalendarProvider {
                 match reason {
                     // Some other setting changed.
                     Some(Wake::Settings) if signature == w.signature => continue,
+                    Some(Wake::Settings)
+                        if enabled && now_ms().saturating_sub(w.last_round) < MIN_REFRESH_GAP_MS =>
+                    {
+                        w.apply_visibility(&visibility);
+                        w.signature = signature;
+                        next_at = w.last_round + MIN_REFRESH_GAP_MS;
+                        continue;
+                    }
                     Some(Wake::Refresh)
                         if now_ms().saturating_sub(w.last_round) < MIN_REFRESH_GAP_MS =>
                     {
@@ -286,7 +294,15 @@ impl Provider for CalendarProvider {
         match action {
             "refresh" => self.wake(Wake::Refresh),
             // Windows' calendar reminder sound (Settings → Sound → Calendar Reminder).
-            "chime" => crate::sound::system("Notification.Reminder"),
+            "chime" => {
+                if let Some(hub) = self.hub.get() {
+                    crate::sound::system_if_enabled(
+                        hub.app(),
+                        crate::sound::Category::TimerChimes,
+                        "Notification.Reminder",
+                    );
+                }
+            }
             "connectGoogle" => return self.connect_google(),
             "cancelConnect" => self.cancel.store(true, Ordering::SeqCst),
             "disconnectGoogle" => {
@@ -434,6 +450,26 @@ impl Worker {
 
     fn publish(&self) {
         self.hub.publish(ID, &self.state);
+    }
+
+    fn apply_visibility(&mut self, visibility: &Map<String, Value>) {
+        for cal in &mut self.state.calendars {
+            cal.visible = visibility
+                .get(&cal.key)
+                .and_then(Value::as_bool)
+                .unwrap_or(cal.default_visible);
+        }
+        let visible_keys: std::collections::HashSet<&str> = self
+            .state
+            .calendars
+            .iter()
+            .filter(|c| c.visible)
+            .map(|c| c.key.as_str())
+            .collect();
+        self.state
+            .events
+            .retain(|e| visible_keys.contains(e.calendar.as_str()));
+        self.publish();
     }
 
     fn round(&mut self, visibility: &Map<String, Value>) {

@@ -41,31 +41,47 @@ mod imp {
     use windows::ApplicationModel::{StartupTask, StartupTaskState};
     use windows::core::HSTRING;
 
+    /// Runs a WinRT `StartupTask` call on a fresh MTA worker thread so calling
+    /// `.join()` never blocks or deadlocks the main STA UI thread.
+    fn run_mta<T: Send + 'static>(
+        f: impl FnOnce() -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        std::thread::spawn(f)
+            .join()
+            .unwrap_or_else(|_| Err("autostart worker panicked".into()))
+    }
+
     fn task() -> windows::core::Result<StartupTask> {
         StartupTask::GetAsync(&HSTRING::from(crate::store::STARTUP_TASK_ID))?.join()
     }
 
     pub fn is_enabled(_app: &AppHandle) -> bool {
-        task()
-            .and_then(|t| t.State())
-            .is_ok_and(|s| s == StartupTaskState::Enabled || s == StartupTaskState::EnabledByPolicy)
+        run_mta(|| {
+            task()
+                .and_then(|t| t.State())
+                .map(|s| s == StartupTaskState::Enabled || s == StartupTaskState::EnabledByPolicy)
+                .map_err(|e| e.message())
+        })
+        .unwrap_or(false)
     }
 
     /// Packaged desktop apps get no consent prompt. A task the user turned off
     /// in Task Manager stays off: Windows only lets them turn it back on there.
     pub fn set(_app: &AppHandle, enabled: bool) -> Result<(), String> {
-        let task = task().map_err(|e| e.message())?;
-        if enabled {
-            let state = task
-                .RequestEnableAsync()
-                .and_then(|op| op.join())
-                .map_err(|e| e.message())?;
-            if state == StartupTaskState::DisabledByUser {
-                return Err("disabledByUser".into());
+        run_mta(move || {
+            let task = task().map_err(|e| e.message())?;
+            if enabled {
+                let state = task
+                    .RequestEnableAsync()
+                    .and_then(|op| op.join())
+                    .map_err(|e| e.message())?;
+                if state == StartupTaskState::DisabledByUser {
+                    return Err("disabledByUser".into());
+                }
+            } else {
+                task.Disable().map_err(|e| e.message())?;
             }
-        } else {
-            task.Disable().map_err(|e| e.message())?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }

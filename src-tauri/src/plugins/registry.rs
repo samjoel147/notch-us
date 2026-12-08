@@ -49,10 +49,20 @@ pub struct Installed {
 
 impl Registry {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        match serde_json::from_str(&text) {
+            Ok(registry) => registry,
+            Err(e) => {
+                log::error!("plugins: failed to parse {}: {e}", path.display());
+                let backup = path.with_extension("json.corrupt");
+                if let Err(err) = std::fs::copy(path, &backup) {
+                    log::warn!("plugins: could not back up corrupt registry: {err}");
+                }
+                Self::default()
+            }
+        }
     }
 
     /// Written to a temporary file first, so a crash never leaves half a registry.
@@ -255,6 +265,19 @@ mod tests {
         assert_eq!(loaded.read("bg.js").unwrap(), b"v2");
         let other = Loaded::check("other", &installed(FileHashes::new(), Some(dev)), &root);
         assert_eq!(other.problem.map(|p| p.0), Some(Problem::Invalid));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn backs_up_corrupt_registry_instead_of_losing_it() {
+        let root = temp("corrupt");
+        let path = root.join("registry.json");
+        std::fs::write(&path, "{not valid json").unwrap();
+        assert_eq!(Registry::load(&path), Registry::default());
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.corrupt")).unwrap(),
+            "{not valid json"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

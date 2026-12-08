@@ -67,7 +67,7 @@ export function MonitorPanel({ state }: { state: MonitorState | undefined }) {
 			<Tile
 				icon={<CpuIcon size={12} className="stroke-[2.2]" />}
 				label={t("monitor.cpu")}
-				badge={state.cores ? `${state.cores} Cores` : undefined}
+				badge={state.cores ? t("monitor.cores", { n: state.cores }) : undefined}
 				value={state.cpu == null ? "—" : `${Math.round(state.cpu)}`}
 				unit={state.cpu == null ? undefined : "%"}
 				detail={t("monitor.threads", { n: state.cores })}
@@ -84,7 +84,10 @@ export function MonitorPanel({ state }: { state: MonitorState | undefined }) {
 				unit={memory == null ? undefined : "%"}
 				detail={
 					state.memoryUsed != null && state.memoryTotal != null
-						? `${formatGb(state.memoryUsed, locale)} / ${formatGb(state.memoryTotal, locale)}`
+						? t("monitor.memoryDetail", {
+								used: formatGb(state.memoryUsed, locale),
+								total: formatGb(state.memoryTotal, locale),
+							})
 						: ""
 				}
 				color={memColor}
@@ -95,10 +98,10 @@ export function MonitorPanel({ state }: { state: MonitorState | undefined }) {
 			<Tile
 				icon={<ZapIcon size={12} className="stroke-[2.2]" />}
 				label={t("monitor.gpu")}
-				badge="Engine"
+				badge={t("monitor.engine")}
 				value={state.gpu == null ? "—" : `${Math.round(state.gpu)}`}
 				unit={state.gpu == null ? undefined : "%"}
-				detail={state.gpu == null ? t("monitor.unavailable") : "Discrete Core"}
+				detail={state.gpu == null ? t("monitor.unavailable") : t("monitor.discreteCore")}
 				color={gpuColor}
 				chart={<Sparkline values={state.history.gpu} color={gpuColor} max={100} />}
 			/>
@@ -107,7 +110,7 @@ export function MonitorPanel({ state }: { state: MonitorState | undefined }) {
 			<Tile
 				icon={<ActivityIcon size={12} className="stroke-[2.2]" />}
 				label={t("monitor.network")}
-				badge="Live"
+				badge={t("monitor.live")}
 				color={netColor}
 				customContent={
 					<div className="flex flex-col gap-0.5 pt-0.5">

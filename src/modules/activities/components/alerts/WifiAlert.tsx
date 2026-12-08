@@ -1,11 +1,16 @@
 import { WifiIcon, WifiOffIcon } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "../../../../core/cn";
+import { useT } from "../../../../core/i18n";
 import type { Activity } from "../../types";
 
+function isWifiDisconnected(a: Activity): boolean {
+	return a.id.includes("disconnect") || a.title?.toLowerCase().includes("disconnected") || a.icon === "wifi_off";
+}
+
 export function WifiAlertLeft({ activity: a }: { activity: Activity }) {
-	const isDisconnected =
-		a.id.includes("disconnect") || a.title?.toLowerCase().includes("disconnected") || a.icon === "wifi_off";
+	const t = useT();
+	const isDisconnected = isWifiDisconnected(a);
 	const ssid = a.subtitle || a.title || "Wi-Fi";
 
 	return (
@@ -47,7 +52,7 @@ export function WifiAlertLeft({ activity: a }: { activity: Activity }) {
 					)}
 				>
 					<span className={cn("size-1.5 rounded-full", isDisconnected ? "bg-danger" : "bg-[#007AFF] animate-pulse")} />
-					{isDisconnected ? "Disconnected" : "Connected"}
+					{isDisconnected ? t("system.wifi.disconnected") : t("system.wifi.connected")}
 				</span>
 			</div>
 		</div>
@@ -55,8 +60,8 @@ export function WifiAlertLeft({ activity: a }: { activity: Activity }) {
 }
 
 export function WifiAlertRight({ activity: a }: { activity: Activity }) {
-	const isDisconnected =
-		a.id.includes("disconnect") || a.title?.toLowerCase().includes("disconnected") || a.icon === "wifi_off";
+	const t = useT();
+	const isDisconnected = isWifiDisconnected(a);
 
 	return (
 		<div className="flex items-center gap-1.5 flex-none pl-2">
@@ -69,7 +74,7 @@ export function WifiAlertRight({ activity: a }: { activity: Activity }) {
 				</div>
 			) : (
 				<span className="rounded-full bg-red-500/15 border border-red-500/30 px-2.5 py-0.5 text-[11px] font-semibold text-danger">
-					Offline
+					{t("calendar.error.network")}
 				</span>
 			)}
 		</div>

@@ -2,7 +2,7 @@
 //! by: the exe's "File description" (`Google Chrome`, `Visual Studio Code`),
 //! or its file name when it has none. Also its icon.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -30,8 +30,46 @@ use windows::core::{HSTRING, PWSTR};
 
 use super::clipboard::image::{Picture, encode_png};
 
-static NAMES: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
-static ICONS: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> = LazyLock::new(Mutex::default);
+const MAX_CACHE_ENTRIES: usize = 256;
+
+struct BoundedCache<V> {
+    map: HashMap<PathBuf, V>,
+    order: VecDeque<PathBuf>,
+}
+
+impl<V> Default for BoundedCache<V> {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+impl<V: Clone> BoundedCache<V> {
+    fn get(&self, key: &Path) -> Option<V> {
+        self.map.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: PathBuf, value: V) {
+        if let std::collections::hash_map::Entry::Occupied(mut entry) = self.map.entry(key.clone()) {
+            entry.insert(value);
+            return;
+        }
+        while self.map.len() >= MAX_CACHE_ENTRIES {
+            if let Some(oldest) = self.order.pop_front() {
+                self.map.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+}
+
+static NAMES: LazyLock<Mutex<BoundedCache<String>>> = LazyLock::new(Mutex::default);
+static ICONS: LazyLock<Mutex<BoundedCache<Option<String>>>> = LazyLock::new(Mutex::default);
 /// Side of the icons handed to the UI: sharp in a 46 px badge at 200 %.
 const ICON_SIZE: u32 = 96;
 
@@ -69,8 +107,8 @@ pub fn exe_stem(path: &Path) -> String {
 
 /// Display name of an exe (cached: it never changes for a given file).
 pub fn app_name(path: &Path) -> String {
-    if let Some(name) = NAMES.lock().unwrap().get(path) {
-        return name.clone();
+    if let Some(name) = NAMES.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+        return name;
     }
     let name = file_description(path)
         .filter(|d| !d.trim().is_empty())
@@ -81,7 +119,7 @@ pub fn app_name(path: &Path) -> String {
         });
     NAMES
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .insert(path.to_path_buf(), name.clone());
     name
 }
@@ -172,8 +210,8 @@ fn find_processes(stem: &str, first_only: bool) -> Vec<(u32, PathBuf)> {
 
 /// An exe's icon as a PNG data URL (cached: it never changes for a given file).
 pub fn app_icon(path: &Path) -> Option<String> {
-    if let Some(icon) = ICONS.lock().unwrap().get(path) {
-        return icon.clone();
+    if let Some(icon) = ICONS.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+        return icon;
     }
     let icon = extract_icon(path)
         .and_then(|picture| encode_png(&picture).ok())
@@ -185,7 +223,7 @@ pub fn app_icon(path: &Path) -> Option<String> {
         });
     ICONS
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .insert(path.to_path_buf(), icon.clone());
     icon
 }

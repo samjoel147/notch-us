@@ -14,6 +14,7 @@ import { useProvider } from "../../core/bridge";
 import { useT } from "../../core/i18n";
 import { moduleEnabled, readSetting, useSettings } from "../../core/settings";
 import type { IslandModule, ModuleView } from "../../core/types";
+import { notificationSettings } from "../notifications/settings";
 import { ActivityCard } from "./components/ActivityCard";
 import { ActivityCompactLeft, ActivityCompactRight, getAlertKind } from "./components/ActivityCompact";
 import { ApiSettings } from "./components/ApiSettings";
@@ -28,6 +29,10 @@ const MODULE_SOURCES: Record<string, string> = {
 	notification: "notifications",
 	ask: "ask",
 	monitor: "monitor",
+	"ai-agents": "ai-agents",
+	claude: "ai-agents",
+	codex: "ai-agents",
+	antigravity: "ai-agents",
 };
 
 function getCompactWidth(a: Activity): number {
@@ -57,16 +62,31 @@ export const activitiesModule: IslandModule = {
 	settings: [],
 	SettingsSection: ApiSettings,
 	settingsSectionCards: true,
-	shortcut: "mute",
 	useHiddenSettings() {
 		const state = useProvider<ActivitiesState>(ACTIVITIES_PROVIDER);
-		return state?.hasBattery === false ? [activitySettings.battery.key] : [];
+		return state?.hasBattery === false
+			? [
+					activitySettings.battery.key,
+					activitySettings.charging.key,
+					activitySettings.lowBattery.key,
+					activitySettings.powerSaver.key,
+				]
+			: [];
 	},
 	useView(): ModuleView {
 		const state = useProvider<ActivitiesState>(ACTIVITIES_PROVIDER);
 		const settings = useSettings();
 
 		const shown = (a: Activity) => {
+			if (a.source === "notification" && readSetting(settings, notificationSettings.doNotDisturb)) {
+				return false;
+			}
+			if (a.source === "monitor") {
+				return (
+					readSetting(settings, moduleEnabled({ id: "monitor", title: "monitor.title" })) &&
+					readSetting(settings, activitySettings.resource)
+				);
+			}
 			const owner = MODULE_SOURCES[a.source];
 			if (owner) return readSetting(settings, moduleEnabled({ id: owner, title: "activities.title" }));
 
@@ -85,8 +105,9 @@ export const activitiesModule: IslandModule = {
 			}
 			if (a.source === "volume" && !readSetting(settings, activitySettings.volume)) return false;
 			if (a.source === "brightness" && !readSetting(settings, activitySettings.brightness)) return false;
+			if ((a.source === "airplane" || a.id.includes("airplane")) && !readSetting(settings, activitySettings.airplane))
+				return false;
 			if (a.source === "network" && !readSetting(settings, activitySettings.wifi)) return false;
-			if (a.id.includes("airplane") && !readSetting(settings, activitySettings.airplane)) return false;
 			if (a.source === "resource" && !readSetting(settings, activitySettings.resource)) return false;
 			if (a.source === "bluetooth" && !readSetting(settings, activitySettings.bluetooth)) return false;
 			if (a.source === "privacy" && !readSetting(settings, activitySettings.privacy)) return false;

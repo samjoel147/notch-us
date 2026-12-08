@@ -22,6 +22,7 @@ mod transcripts;
 mod usage;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -161,6 +162,7 @@ pub struct Integration {
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeState {
+    pub available: bool,
     pub sessions: Vec<Session>,
     pub limits: Option<Limits>,
     /// Unix ms — a used limit window just rolled over (cleared shortly after).
@@ -241,7 +243,10 @@ impl Store {
         expired
     }
 
-    fn snapshot(&self) -> ClaudeState {
+    fn snapshot(&self, enabled: bool) -> ClaudeState {
+        if !enabled {
+            return ClaudeState::default();
+        }
         let mut sessions: Vec<Session> = self.sessions.values().cloned().collect();
         let rank = |s: &Session| match s.status {
             Status::Waiting => 0,
@@ -255,7 +260,13 @@ impl Store {
                 .then(b.last_event_at.cmp(&a.last_event_at))
         });
         sessions.truncate(8);
+        let available = integration::claude_dir().is_dir()
+            || crate::providers::ask::find_claude().is_some()
+            || !sessions.is_empty()
+            || self.tokens_today.messages > 0
+            || self.limits.is_some();
         ClaudeState {
+            available,
             sessions,
             limits: self.limits.clone(),
             limits_reset_at: self.limits_reset_at,
@@ -282,11 +293,16 @@ pub struct Ctx {
     hub: Arc<Hub>,
     /// Permission requests held open for the island to answer.
     pending: Arc<Mutex<Vec<permissions::Pending>>>,
+    enabled: Arc<AtomicBool>,
 }
 
 impl Ctx {
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
     pub fn publish(&self) {
-        let state = self.store.lock().unwrap().snapshot();
+        let state = self.store.lock().unwrap().snapshot(self.is_enabled());
         self.hub.publish(ID, &state);
     }
 }
@@ -326,6 +342,15 @@ impl Provider for ClaudeProvider {
         ID
     }
 
+    fn set_enabled(&self, enabled: bool) {
+        if let Some(ctx) = self.ctx.lock().unwrap().clone() {
+            let prev = ctx.enabled.swap(enabled, Ordering::Relaxed);
+            if prev != enabled {
+                ctx.publish();
+            }
+        }
+    }
+
     fn start(self: Arc<Self>, hub: Arc<Hub>) {
         let store = Store {
             limits: statusline::load_limits(),
@@ -336,6 +361,7 @@ impl Provider for ClaudeProvider {
             store: Arc::new(Mutex::new(store)),
             hub,
             pending: Arc::default(),
+            enabled: Arc::new(AtomicBool::new(true)),
         };
         *self.ctx.lock().unwrap() = Some(ctx.clone());
         let _ = CTX.set(ctx.clone());
@@ -416,6 +442,9 @@ fn tick_loop(ctx: Ctx) {
     let mut tick = 0u32;
     loop {
         std::thread::sleep(Duration::from_secs(5));
+        if !ctx.is_enabled() {
+            continue;
+        }
         tick += 1;
         let limits_expired;
         {

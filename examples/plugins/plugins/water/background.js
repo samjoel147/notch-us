@@ -14,6 +14,12 @@ async function load() {
 }
 let state = await load();
 
+async function persist(next) {
+	state = next;
+	await island.storage.set("state", state);
+	render();
+}
+
 async function save(next) {
 	state = next;
 	await island.state.set(state);
@@ -52,7 +58,9 @@ island.onAlarm(() => save({ ...state, day: today(), glasses: state.day === today
 
 // The panel logs a glass through the shared state.
 island.state.subscribe((value) => {
-	if (value && value !== state) save(value);
+	if (value && (value.day !== state.day || value.glasses !== state.glasses || value.dueAt !== state.dueAt)) {
+		void persist(value);
+	}
 });
 island.settings.subscribe(() => void schedule());
 island.onLocaleChange(render);

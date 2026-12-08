@@ -108,10 +108,13 @@ pub async fn plugin_read_file(
 ) -> Result<String, String> {
     let granted = plugins.granted(&plugin);
     blocking(move || {
-        let expanded = match permissions::PATH_VARS
-            .iter()
-            .find(|v| path.starts_with(**v))
-        {
+        let expanded = match permissions::PATH_VARS.iter().find(|v| {
+            path.starts_with(**v)
+                && path[v.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c == '/' || c == '\\')
+        }) {
             Some(var) => {
                 let base = path_var(&app, var).ok_or("unknown folder")?;
                 base.join(path[var.len()..].trim_start_matches(['/', '\\']))

@@ -18,7 +18,7 @@ import { RhythmAura } from "../modules/music/components/RhythmAura";
 import { AmbientBubbles, SecondaryBubble } from "./island/Bubbles";
 import { islandContent } from "./island/content";
 import { GlassProbes } from "./island/GlassProbes";
-import { ambientWidth, BUBBLE, BUBBLE_GAP, geometry, variantOf } from "./island/geometry";
+import { ambientWidth, BUBBLE, BUBBLE_GAP, geometry, maxHeight, variantOf } from "./island/geometry";
 import { launcherSize } from "./island/Launcher";
 import { Rim } from "./island/Rim";
 import { Surface } from "./island/Surface";
@@ -40,7 +40,16 @@ export function Island() {
 	const baseBigSize = ctl.launcher ? launcherSize(ctl.entries.length) : focused?.view.expandedSize;
 	const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null);
 	const [extraHeight, setExtraHeight] = useState(0);
+	const extraHeightRef = useRef(0);
+	extraHeightRef.current = extraHeight;
 	const shellRef = useRef<HTMLDivElement>(null);
+
+	const handleContentEl = useCallback((el: HTMLDivElement | null) => {
+		setContentEl((prev) => {
+			if (el !== null) return el;
+			return prev && !prev.isConnected ? null : prev;
+		});
+	}, []);
 
 	const big = mode === "expanded" || mode === "peek";
 	const hidden = mode === "hidden";
@@ -56,7 +65,7 @@ export function Island() {
 	);
 	const g = geometry(v, look, mode, bigSize, primary);
 
-	const content = islandContent(ctl, look, v, setContentEl);
+	const content = islandContent(ctl, look, v, handleContentEl);
 
 	// Reset dynamic overflow adjustment whenever the active panel or its base size changes.
 	const baseHeight = baseBigSize?.height;
@@ -69,16 +78,37 @@ export function Island() {
 		if (!big || !contentEl || !shellRef.current || !baseBigSize) return;
 		// Ignore mid-spring frames before the shell has reached its target height.
 		if (shellRef.current.clientHeight < g.height - 2) return;
+		const tabOverhead = mode === "expanded" ? v.tabBar : 0;
+		const heightCap = maxHeight(look.scale, v.top);
+		const maxExtra = Math.max(0, heightCap - tabOverhead - baseBigSize.height);
+		const currentExtra = extraHeightRef.current;
 		const overflow = Math.ceil(contentEl.scrollHeight - contentEl.clientHeight);
 		if (overflow > 2) {
-			setExtraHeight((prev) => Math.min(prev + overflow, Math.max(0, 560 - baseBigSize.height)));
+			setExtraHeight(Math.min(currentExtra + overflow, maxExtra));
+			return;
 		}
-	}, [big, contentEl, g.height, baseBigSize]);
+		if (currentExtra > 0) {
+			const baseInner = Math.max(0, contentEl.clientHeight - currentExtra);
+			const prevHeight = contentEl.style.height;
+			const prevFlex = contentEl.style.flex;
+			contentEl.style.flex = "none";
+			contentEl.style.height = `${baseInner}px`;
+			const needed = Math.max(0, Math.ceil(contentEl.scrollHeight - baseInner));
+			contentEl.style.height = prevHeight;
+			contentEl.style.flex = prevFlex;
+			const clamped = Math.min(needed > 2 ? needed : 0, maxExtra);
+			if (Math.abs(clamped - currentExtra) > 2) {
+				setExtraHeight(clamped);
+			}
+		}
+	}, [big, contentEl, g.height, baseBigSize, mode, v.tabBar, v.top, look.scale]);
 
 	useEffect(() => {
 		if (!big || !contentEl) return;
 		const ro = new ResizeObserver(measureOverflow);
 		ro.observe(contentEl);
+		if (contentEl.firstElementChild) ro.observe(contentEl.firstElementChild);
+		measureOverflow();
 		return () => ro.disconnect();
 	}, [big, contentEl, measureOverflow]);
 
@@ -86,6 +116,7 @@ export function Island() {
 		width: g.width,
 		leftExtra: g.ear + (resting ? ambientWidth(ctl.entries.filter((e) => e.view.ambient).length) : 0),
 		rightExtra: g.ear + (showSecondary ? BUBBLE_GAP + BUBBLE : 0),
+		scale: look.scale,
 		canReturn: !big,
 		onDragChange: ctl.lockHover,
 	});

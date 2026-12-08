@@ -13,8 +13,9 @@
  * SHA-256. Node 18+ or Bun, no dependencies. See docs/plugins/publishing.md.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { deflateRawSync } from "node:zlib";
 
 const SDK = [1, 0];
@@ -47,46 +48,134 @@ function files(dir) {
 function flatten(tree, prefix = "", out = {}) {
 	for (const [key, value] of Object.entries(tree)) {
 		const path = prefix ? `${prefix}.${key}` : key;
-		if (value && typeof value === "object") flatten(value, path, out);
-		else out[path] = String(value);
+		if (value && typeof value === "object" && !Array.isArray(value)) flatten(value, path, out);
+		else out[path] = typeof value === "string" ? value : JSON.stringify(value);
 	}
 	return out;
 }
 
-function locales(dir) {
+function locales(dir, errors) {
 	const out = {};
 	const folder = join(dir, "locales");
 	if (!existsSync(folder)) return out;
 	for (const name of readdirSync(folder).filter((n) => n.endsWith(".json"))) {
-		out[name.slice(0, -5)] = flatten(JSON.parse(readFileSync(join(folder, name), "utf8")));
+		const rel = `locales/${name}`;
+		try {
+			const parsed = JSON.parse(readFileSync(join(folder, name), "utf8"));
+			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+				errors.push(`${rel}: must be an object`);
+				continue;
+			}
+			out[name.slice(0, -5)] = flatten(parsed);
+		} catch (e) {
+			errors.push(`${rel}: ${e.message}`);
+		}
 	}
 	return out;
 }
 
 function validPermission(p) {
+	if (typeof p !== "string") return false;
 	if (["clipboard:read", "clipboard:write", "open-url"].includes(p)) return true;
 	if (p.startsWith("network:")) {
-		const [host, port] = p.slice(8).split(":");
+		const val = p.slice(8);
+		const parts = val.split(":");
+		if (parts.length > 2) return false;
+		const [host, port] = parts;
+		if (port !== undefined && (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535)) return false;
 		const bare = host.replace(/^\*\./, "");
-		return (
-			bare.includes(".") &&
-			bare.split(".").every((l) => /^[a-z0-9-]{1,63}$/.test(l)) &&
-			(port === undefined || (/^\d+$/.test(port) && Number(port) < 65536))
-		);
+		if (/^\d+(?:\.\d+){3}$/.test(bare)) return false;
+		return bare.includes(".") && bare.length <= 253 && bare.split(".").every((l) => /^[a-z0-9-]{1,63}$/.test(l));
 	}
 	if (p.startsWith("fs:read:")) {
 		const pattern = p.slice(8);
-		const v = PATH_VARS.find((v) => pattern.startsWith(v));
+		const v = PATH_VARS.find((x) => pattern.startsWith(x));
 		if (!v) return false;
-		const parts = pattern.slice(v.length).split("/").filter(Boolean);
+		const rest = pattern.slice(v.length);
+		if (!rest.startsWith("/") || rest.length <= 1 || rest.includes("\\")) return false;
+		const parts = rest.slice(1).split("/");
+		if (parts.some((x) => x === "" || x === "." || x === "..")) return false;
 		return (
-			!parts.includes("..") &&
 			parts.slice(0, -1).every((x) => !x.includes("*")) &&
-			(!parts.at(-1)?.includes("*") || ["*", "**"].includes(parts.at(-1)))
+			(!parts.at(-1).includes("*") || ["*", "**"].includes(parts.at(-1)))
 		);
 	}
 	if (p.startsWith("provider:")) return PROVIDERS.includes(p.slice(9));
 	return false;
+}
+
+const VALID_MODS = new Set(["Ctrl", "Alt", "Shift", "Super"]);
+const VALID_SHORTCUT_KEYS = new Set([
+	..."ABCDEFGHIJKLMNOPQRSTUVWXYZ".split(""),
+	..."0123456789".split(""),
+	...Array.from({ length: 10 }, (_, i) => `Num${i}`),
+	...Array.from({ length: 24 }, (_, i) => `F${i + 1}`),
+	"Space",
+	"Enter",
+	"Tab",
+	"Escape",
+	"Backspace",
+	"Delete",
+	"Insert",
+	"Home",
+	"End",
+	"PageUp",
+	"PageDown",
+	"ArrowUp",
+	"ArrowDown",
+	"ArrowLeft",
+	"ArrowRight",
+	"Minus",
+	"Equal",
+	"BracketLeft",
+	"BracketRight",
+	"Backslash",
+	"Semicolon",
+	"Quote",
+	"Comma",
+	"Period",
+	"Slash",
+	"Backquote",
+]);
+
+function hasControlChar(s) {
+	for (let i = 0; i < s.length; i++) {
+		const code = s.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+function validShortcutDefault(s) {
+	if (typeof s !== "string" || hasControlChar(s)) return false;
+	const parts = s.split("+");
+	if (parts.some((p) => !p || p.trim() !== p)) return false;
+	const mods = parts.slice(0, -1);
+	const key = parts.at(-1);
+	if (new Set(mods).size !== mods.length) return false;
+	if (!mods.every((m) => VALID_MODS.has(m))) return false;
+	if (!VALID_SHORTCUT_KEYS.has(key)) return false;
+	if (mods.length === 0 && !/^F(?:[1-9]|1\d|2[0-4])$/.test(key)) return false;
+	return true;
+}
+
+function checkText(what, text, errors) {
+	if (typeof text !== "string" || !text.trim() || text.length > 200 || hasControlChar(text)) {
+		errors.push(`${what}: empty, control chars, or too long`);
+	}
+}
+
+function checkPath(p) {
+	return (
+		typeof p === "string" &&
+		p.length > 0 &&
+		p.length <= 200 &&
+		!p.startsWith("/") &&
+		!p.includes("\\") &&
+		!p.includes(":") &&
+		!p.includes("\0") &&
+		!p.split("/").some((part) => !part || part === "." || part === "..")
+	);
 }
 
 /** Same rules as the app (`src-tauri/src/plugins/manifest.rs`), plus missing strings. */
@@ -101,48 +190,103 @@ export function validate(dir) {
 	} catch (e) {
 		return { errors: [`plugin.json: ${e.message}`], warnings, manifest: null };
 	}
+	if (!m || typeof m !== "object" || Array.isArray(m)) {
+		return { errors: ["plugin.json: must be an object"], warnings, manifest: null };
+	}
 	const list = files(dir);
 	const has = (p) => list.includes(p);
-	const id = (what, value, max = 32) => {
-		if (typeof value !== "string" || !ID.test(value) || value.length > max)
-			errors.push(`${what}: '${value}' must be a-z, 0-9 and -`);
+	const id = (what, value, max = 32, min = 1) => {
+		if (typeof value !== "string" || !ID.test(value) || value.length < min || value.length > max)
+			errors.push(`${what}: '${value}' must be ${min}-${max} of a-z, 0-9 and -`);
 	};
 
-	id("id", m.id, 48);
-	if (typeof m.id === "string" && m.id.length < 2) errors.push("id: at least 2 characters");
+	id("id", m.id, 48, 2);
 	if (!VERSION.test(m.version ?? "")) errors.push(`version: '${m.version}' is not x.y.z`);
 	const sdk = String(m.sdk ?? "").match(/^(\d+)(?:\.(\d+))?$/);
 	if (!sdk) errors.push(`sdk: '${m.sdk}' is not major.minor`);
 	else if (Number(sdk[1]) !== SDK[0] || Number(sdk[2] ?? 0) > SDK[1])
 		errors.push(`sdk ${m.sdk} isn't supported by this SDK (${SDK.join(".")})`);
-	if (!m.name) errors.push("name is required");
-	if (m.homepage && !m.homepage.startsWith("https://")) errors.push("homepage: only https links");
-	const modules = m.modules ?? [];
+	checkText("name", m.name, errors);
+	if (
+		m.homepage !== undefined &&
+		m.homepage !== null &&
+		(typeof m.homepage !== "string" || !m.homepage.startsWith("https://"))
+	)
+		errors.push("homepage: only https links");
+	const modules = Array.isArray(m.modules) ? m.modules : [];
+	if (m.modules !== undefined && !Array.isArray(m.modules)) errors.push("modules: must be an array");
 	if (!modules.length && !m.background) errors.push("a plugin needs a module or a background script");
 	if (m.persistent !== undefined && typeof m.persistent !== "boolean") errors.push("persistent: true or false");
 	if (m.persistent && !m.background) errors.push("'persistent' needs a background script");
 
-	const paths = [m.icon, m.background, ...modules.flatMap((x) => [x.icon, x.panel])].filter(Boolean);
+	const paths = [m.icon, m.background, ...modules.flatMap((x) => [x?.icon, x?.panel])].filter(
+		(p) => p !== undefined && p !== null,
+	);
 	for (const p of paths) {
-		if (p.startsWith("/") || p.includes("..") || p.includes("\\") || p.includes(":"))
-			errors.push(`path '${p}' must stay in the package`);
+		if (!checkPath(p)) errors.push(`path '${p}' must be relative and inside the package`);
 		else if (!has(p)) errors.push(`plugin.json points at '${p}', which isn't in ${dir}`);
 	}
-	for (const x of modules) id("module id", x.id);
-	for (const s of m.settings ?? []) {
-		id("setting key", s.key);
-		const ok = {
-			boolean: typeof s.default === "boolean",
-			number: typeof s.default === "number" && (s.min ?? -Infinity) <= s.default && s.default <= (s.max ?? Infinity),
-			string: typeof s.default === "string",
-			select: (s.options ?? []).some((o) => o.value === s.default),
-		}[s.type];
-		if (!ok) errors.push(`setting '${s.key}': default doesn't fit type '${s.type}'`);
+
+	const seenModules = new Set();
+	for (const x of modules) {
+		id("module id", x?.id);
+		if (x?.id && seenModules.has(x.id)) errors.push(`module '${x.id}' is declared twice`);
+		if (x?.id) seenModules.add(x.id);
+		checkText("module title", x?.title, errors);
+		if (x?.size !== undefined && x?.size !== null) {
+			const w = x.size?.width;
+			const h = x.size?.height;
+			if (!Number.isInteger(w) || w < 160 || w > 900 || !Number.isInteger(h) || h < 60 || h > 600) {
+				errors.push(`module '${x.id}': size out of range`);
+			}
+		}
 	}
-	for (const s of m.shortcuts ?? []) id("shortcut id", s.id);
+
+	const settings = Array.isArray(m.settings) ? m.settings : [];
+	const seenSettings = new Set();
+	for (const s of settings) {
+		id("setting key", s?.key);
+		if (s?.key && seenSettings.has(s.key)) errors.push(`setting '${s.key}' is declared twice`);
+		if (s?.key) seenSettings.add(s.key);
+		checkText("setting label", s?.label, errors);
+		if (s?.type === "number") {
+			if (s.min !== undefined && (typeof s.min !== "number" || !Number.isFinite(s.min)))
+				errors.push(`setting '${s.key}': min must be finite`);
+			if (s.max !== undefined && (typeof s.max !== "number" || !Number.isFinite(s.max)))
+				errors.push(`setting '${s.key}': max must be finite`);
+			if (typeof s.min === "number" && typeof s.max === "number" && s.min > s.max)
+				errors.push(`setting '${s.key}': min exceeds max`);
+			if (s.step !== undefined && (typeof s.step !== "number" || !Number.isFinite(s.step) || s.step <= 0))
+				errors.push(`setting '${s.key}': step must be a positive finite number`);
+		}
+		const ok = {
+			boolean: typeof s?.default === "boolean",
+			number:
+				typeof s?.default === "number" &&
+				Number.isFinite(s.default) &&
+				(s.min ?? -Infinity) <= s.default &&
+				s.default <= (s.max ?? Infinity),
+			string: typeof s?.default === "string",
+			select: Array.isArray(s?.options) && s.options.length > 0 && s.options.some((o) => o?.value === s.default),
+		}[s?.type];
+		if (!ok) errors.push(`setting '${s?.key}': default doesn't fit type '${s?.type}'`);
+	}
+
+	const shortcuts = Array.isArray(m.shortcuts) ? m.shortcuts : [];
+	const seenShortcuts = new Set();
+	for (const s of shortcuts) {
+		id("shortcut id", s?.id);
+		if (s?.id && seenShortcuts.has(s.id)) errors.push(`shortcut '${s.id}' is declared twice`);
+		if (s?.id) seenShortcuts.add(s.id);
+		checkText("shortcut label", s?.label, errors);
+		if (s?.default !== undefined && s?.default !== null && !validShortcutDefault(s.default)) {
+			errors.push(`shortcut '${s?.id}': invalid default keybind '${s?.default}'`);
+		}
+	}
+
 	for (const p of m.permissions ?? []) if (!validPermission(p)) errors.push(`unknown permission '${p}'`);
 
-	const messages = locales(dir);
+	const messages = locales(dir, errors);
 	if (!messages.en) errors.push("locales/en.json is required");
 	else {
 		const keys = [
@@ -301,7 +445,17 @@ const flag = (name) => {
 	return i === -1 ? undefined : args.splice(i, 2)[1];
 };
 
-if (import.meta.url === `file://${resolve(process.argv[1] ?? "")}` || process.argv[1]?.endsWith("cli.mjs")) {
+const isEntrypoint = (() => {
+	const arg = process.argv[1];
+	if (!arg) return false;
+	try {
+		return realpathSync(arg) === realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return pathToFileURL(resolve(arg)).href === import.meta.url || arg.endsWith("cli.mjs");
+	}
+})();
+
+if (isEntrypoint) {
 	switch (command) {
 		case "validate": {
 			const dir = resolve(args[0] ?? ".");

@@ -376,6 +376,34 @@ fn snapshot(history: &VecDeque<Sample>, cores: usize) -> MonitorState {
     }
 }
 
+/// Converts `monitor.pollRate` (seconds, default 2s) to milliseconds, also
+/// accepting legacy millisecond values (>= 500) cleanly.
+fn poll_interval_ms(value: Option<Value>) -> u64 {
+    let raw = match value {
+        Some(Value::Number(n)) => n.as_f64().unwrap_or(2.0),
+        _ => 2.0,
+    };
+    if !raw.is_finite() || raw <= 0.0 {
+        return 2000;
+    }
+    let ms = if raw >= 500.0 { raw } else { raw * 1000.0 };
+    ms.round().clamp(500.0, 5000.0) as u64
+}
+
+fn push_history(history: &mut VecDeque<Sample>, sample: Sample, elapsed_ms: u64) {
+    let slots = if history.is_empty() {
+        1usize
+    } else {
+        ((elapsed_ms + 500) / 1000).clamp(1, HISTORY as u64) as usize
+    };
+    for _ in 0..slots {
+        if history.len() == HISTORY {
+            history.pop_front();
+        }
+        history.push_back(sample);
+    }
+}
+
 fn run(ctx: Arc<Ctx>) {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -383,19 +411,19 @@ fn run(ctx: Arc<Ctx>) {
     let mut sampler: Option<Sampler> = None;
     let mut history: VecDeque<Sample> = VecDeque::with_capacity(HISTORY);
     let (mut cpu_watch, mut memory_watch) = (Watch::default(), Watch::default());
+    let mut last_history_at: Option<Instant> = None;
     loop {
-        let poll_ms = ctx
-            .hub
-            .app()
-            .try_state::<Settings>()
-            .and_then(|s| s.get("monitor.pollRate"))
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1000)
-            .clamp(500, 5000);
+        let poll_ms = poll_interval_ms(
+            ctx.hub
+                .app()
+                .try_state::<Settings>()
+                .and_then(|s| s.get("monitor.pollRate")),
+        );
         std::thread::sleep(Duration::from_millis(poll_ms));
         if !ctx.setting(ENABLED_KEY, true) {
             sampler = None;
             history.clear();
+            last_history_at = None;
             continue;
         }
         if sampler.is_none() {
@@ -403,13 +431,18 @@ fn run(ctx: Arc<Ctx>) {
         }
         let Some(s) = sampler.as_ref() else { continue };
         let sample = s.sample();
-        if history.len() == HISTORY {
-            history.pop_front();
+        let now = Instant::now();
+        let elapsed_ms = last_history_at
+            .map(|t| now.duration_since(t).as_millis() as u64)
+            .unwrap_or(1000);
+        if history.is_empty() || elapsed_ms >= 900 {
+            push_history(&mut history, sample, elapsed_ms);
+            last_history_at = Some(now);
+        } else if let Some(back) = history.back_mut() {
+            *back = sample;
         }
-        history.push_back(sample);
 
         if ctx.setting(ALERTS_KEY, true) {
-            let now = Instant::now();
             let app = ctx.hub.app();
             let settings = app.try_state::<Settings>();
             let cpu_high = settings
@@ -427,7 +460,8 @@ fn run(ctx: Arc<Ctx>) {
             if let Some(cpu) = sample.cpu
                 && cpu_watch.update(cpu as f64, cpu_high, (cpu_high - 20.0).max(30.0), now)
             {
-                alert_cpu(app, cpu as f64, cores);
+                let app_handle = app.clone();
+                std::thread::spawn(move || alert_cpu(&app_handle, cpu as f64, cores));
             }
             if let Some((used, total)) = sample.memory
                 && memory_watch.update(
@@ -437,7 +471,8 @@ fn run(ctx: Arc<Ctx>) {
                     now,
                 )
             {
-                alert_memory(app, used, total);
+                let app_handle = app.clone();
+                std::thread::spawn(move || alert_memory(&app_handle, used, total));
             }
         }
 
@@ -577,5 +612,31 @@ mod tests {
         assert!(!w.update(95.0, 90.0, 70.0, at(21)));
         assert!(!w.update(95.0, 90.0, 70.0, at(40)));
         assert!(w.update(95.0, 90.0, 70.0, at(51)));
+    }
+
+    #[test]
+    fn poll_rate_converts_seconds_to_ms() {
+        assert_eq!(poll_interval_ms(None), 2000);
+        assert_eq!(poll_interval_ms(Some(serde_json::json!(1))), 1000);
+        assert_eq!(poll_interval_ms(Some(serde_json::json!(2))), 2000);
+        assert_eq!(poll_interval_ms(Some(serde_json::json!(5))), 5000);
+        assert_eq!(poll_interval_ms(Some(serde_json::json!(0.5))), 500);
+        assert_eq!(poll_interval_ms(Some(serde_json::json!(10))), 5000);
+        // Legacy millisecond values remain supported.
+        assert_eq!(poll_interval_ms(Some(serde_json::json!(1500))), 1500);
+    }
+
+    #[test]
+    fn history_keeps_60s_window_with_multi_second_poll() {
+        let mut history = VecDeque::with_capacity(HISTORY);
+        let sample = Sample {
+            cpu: Some(42.0),
+            ..Default::default()
+        };
+        for _ in 0..31 {
+            push_history(&mut history, sample, 2000);
+        }
+        // First call pushes 1 slot, next 30 push 2 slots each -> clamped to 60.
+        assert_eq!(history.len(), HISTORY);
     }
 }

@@ -1,8 +1,10 @@
 import { SunIcon, SunMediumIcon } from "lucide-react";
 import { motion } from "motion/react";
+import { useT } from "../../../../core/i18n";
 import type { Activity } from "../../types";
 
 export function BrightnessAlertLeft({ activity: a }: { activity: Activity }) {
+	const t = useT();
 	const progress = Math.max(0, Math.min(1, a.progress ?? 0.5));
 	const percent = Math.round(progress * 100);
 
@@ -17,7 +19,9 @@ export function BrightnessAlertLeft({ activity: a }: { activity: Activity }) {
 			>
 				{percent > 50 ? <SunIcon size={15} /> : <SunMediumIcon size={15} />}
 			</motion.div>
-			<span className="text-[12.5px] font-bold text-text truncate max-w-28">{a.title || "Brightness"}</span>
+			<span className="text-[12.5px] font-bold text-text truncate max-w-28">
+				{a.title || t("system.brightness.title")}
+			</span>
 		</div>
 	);
 }

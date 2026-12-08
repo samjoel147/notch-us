@@ -13,7 +13,7 @@ pub mod volume;
 mod youtube;
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -57,10 +57,20 @@ pub struct MusicState {
     pub devices: Vec<volume::AudioDevice>,
 }
 
-#[derive(Default)]
 pub struct MusicProvider {
+    enabled: Arc<AtomicBool>,
     playing: Arc<AtomicBool>,
     spotify: Arc<spotify::Spotify>,
+}
+
+impl Default for MusicProvider {
+    fn default() -> Self {
+        Self {
+            enabled: Arc::new(AtomicBool::new(true)),
+            playing: Arc::new(AtomicBool::new(false)),
+            spotify: Arc::default(),
+        }
+    }
 }
 
 impl Provider for MusicProvider {
@@ -68,14 +78,27 @@ impl Provider for MusicProvider {
         ID
     }
 
+    fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+        if !enabled {
+            self.playing.store(false, Ordering::Relaxed);
+            self.spotify.set_wanted(false);
+        }
+    }
+
     fn start(self: Arc<Self>, hub: Arc<Hub>) {
         self.spotify.start(hub.clone());
-        let (playing, poll_hub, spotify) =
-            (self.playing.clone(), hub.clone(), self.spotify.clone());
-        std::thread::spawn(move || smtc::poll_loop(poll_hub, playing, spotify));
+        let (playing, poll_hub, spotify, enabled) = (
+            self.playing.clone(),
+            hub.clone(),
+            self.spotify.clone(),
+            self.enabled.clone(),
+        );
+        std::thread::spawn(move || smtc::poll_loop(poll_hub, playing, spotify, enabled));
 
         let playing = self.playing.clone();
-        std::thread::spawn(move || level::level_loop(hub, playing));
+        let enabled = self.enabled.clone();
+        std::thread::spawn(move || level::level_loop(hub, playing, enabled));
     }
 
     fn action(&self, action: &str, payload: Value) -> Result<Value, String> {

@@ -1,6 +1,6 @@
 import { PencilIcon } from "lucide-react";
 import { motion } from "motion/react";
-import { RimRing } from "../../components/island/Rim";
+import { glowStyle, RimRing } from "../../components/island/Rim";
 import { Block, Card, card, Desc, Row } from "../../components/ui/card";
 import { Segmented } from "../../components/ui/form";
 import {
@@ -22,7 +22,7 @@ import {
 	readSetting,
 	setSetting,
 } from "../../core/settings";
-import { THEMES, type ThemeId } from "../../core/theme";
+import { getThemeDef, THEMES, type ThemeId } from "../../core/theme";
 import { useGlassSupported } from "../../core/useGlass";
 import { Title } from "../components/Heading";
 import { SegmentedRow } from "../components/SegmentedRow";
@@ -47,9 +47,50 @@ export function AppearancePage({ values }: { values: Record<string, unknown> }) 
 	const border = readSetting(values, appearanceSettings.border);
 	const custom = readSetting(values, appearanceSettings.customColors);
 	const thickness = readSetting(values, appearanceSettings.thickness);
+	const animate = readSetting(values, appearanceSettings.animate);
+	const glow = readSetting(values, appearanceSettings.glow);
+	const idleClock = readSetting(values, appearanceSettings.idleClock);
+	const glassPref = glassLevel(readSetting(values, appearanceSettings.glass));
+	const isGlassTheme = theme === "glass-dark" || theme === "glass-light";
+	const effectiveGlass = isGlassTheme ? "strong" : glassPref;
+	const rawScale = Number(readSetting(values, appearanceSettings.scale));
+	const scale = Number.isFinite(rawScale) ? Math.min(1.15, Math.max(0.85, rawScale / 100)) : 1;
 	const rim = borderColors(border, custom);
 	const windows = style === "windows";
 	const hidden = values[ISLAND_HIDDEN_KEY] === true;
+	const themeDef = getThemeDef(theme);
+	const previewGlow = windows
+		? glowStyle({
+				style,
+				theme,
+				tabsPosition: readSetting(values, appearanceSettings.tabsPosition),
+				rim,
+				thickness,
+				animate,
+				glow,
+				glass: effectiveGlass,
+				idleClock,
+				scale,
+			})
+		: undefined;
+	const glassBlur =
+		effectiveGlass === "strong"
+			? "backdrop-blur-xl"
+			: effectiveGlass === "moderate"
+				? "backdrop-blur-md"
+				: effectiveGlass === "subtle"
+					? "backdrop-blur-xs"
+					: "";
+	const previewBg =
+		effectiveGlass !== "off" && !isGlassTheme
+			? themeDef.isLight
+				? "rgb(255 255 255 / 0.72)"
+				: "rgb(0 0 0 / 0.55)"
+			: themeDef.isLight
+				? (themeDef.glassTint ?? "#ffffff")
+				: "var(--island)";
+	const previewTextColor = themeDef.isLight ? "#18181b" : "#f5f5f7";
+	const previewDimColor = themeDef.isLight ? "rgba(24, 24, 27, 0.65)" : "rgba(245, 245, 247, 0.7)";
 
 	return (
 		<>
@@ -57,38 +98,48 @@ export function AppearancePage({ values }: { values: Record<string, unknown> }) 
 
 			{/* Real-time Interactive Island Stage Preview */}
 			<Card>
-				<div className="relative flex flex-col items-center justify-center overflow-hidden rounded-2xl bg-[radial-gradient(120%_120%_at_50%_100%,#1a1a2e_0%,#0e0e18_60%,#08080f_100%)] p-6 border border-hairline shadow-md">
-					<div className="absolute top-2.5 left-3.5 flex items-center gap-1.5 text-[11px] font-semibold text-text-faint">
+				<div className="relative flex flex-col items-center justify-center overflow-hidden rounded-2xl bg-[radial-gradient(ellipse_at_25%_30%,rgba(99,102,241,0.34),transparent_55%),radial-gradient(ellipse_at_75%_70%,rgba(56,189,248,0.26),transparent_55%),radial-gradient(120%_120%_at_50%_100%,#1a1a2e_0%,#0e0e18_60%,#08080f_100%)] p-6 border border-hairline shadow-md">
+					<div className="absolute top-2.5 left-3.5 flex items-center gap-1.5 text-[11px] font-semibold text-white/75">
 						<span className="size-2 rounded-full bg-ok animate-pulse" />
 						<span>{t("appearance.preview.label")}</span>
 					</div>
 
-					<div className="relative mt-3 flex items-center justify-center">
+					<div className="relative mt-4 mb-1 flex items-center justify-center">
 						<div
 							className={cn(
 								"relative flex h-10 items-center justify-between px-3.5 shadow-xl transition-all duration-300",
+								glassBlur,
 								style === "dynamic"
 									? "w-72 rounded-b-2xl before:absolute before:top-0 before:right-full before:size-2.5 before:bg-[radial-gradient(circle_at_0_100%,transparent_70%,var(--island)_71%)] after:absolute after:top-0 after:left-full after:size-2.5 after:bg-[radial-gradient(circle_at_100%_100%,transparent_70%,var(--island)_71%)]"
 									: "w-68 rounded-[18px]",
 							)}
 							style={{
-								background: "var(--island)",
+								transform: `scale(${scale})`,
+								transformOrigin: "center",
+								background: previewBg,
+								color: previewTextColor,
 								border: "1px solid var(--hairline)",
-								boxShadow: "var(--island-shadow)",
+								boxShadow: previewGlow?.boxShadow ?? "var(--island-shadow)",
 							}}
 						>
-							{style === "windows" && rim.length > 0 && <RimRing background={rimBackground(rim)} width={thickness} />}
+							{style === "windows" && rim.length > 0 && (
+								<RimRing background={rimBackground(rim)} width={thickness} animate={animate} />
+							)}
 							<div className="flex items-center gap-2">
 								<span className="size-2.5 rounded-full" style={{ backgroundColor: "var(--accent)" }} />
-								<span className="text-[12px] font-bold text-text">9:41</span>
+								{(!windows || idleClock) && (
+									<span className="text-[12px] font-bold" style={{ color: previewTextColor }}>
+										9:41
+									</span>
+								)}
 							</div>
-							<div className="flex items-center gap-1.5 text-[11px] font-medium text-text-dim">
-								<span>Dynamic Island</span>
+							<div className="flex items-center gap-1.5 text-[11px] font-medium" style={{ color: previewDimColor }}>
+								<span>{t("appearance.preview.active")}</span>
 								<span className="size-1.5 rounded-full bg-ok" />
 							</div>
 						</div>
 					</div>
-					<div className="mt-3 text-[11px] text-text-faint">{t("appearance.preview.desc")}</div>
+					<div className="mt-3 text-[11px] text-white/60">{t("appearance.preview.desc")}</div>
 				</div>
 			</Card>
 
@@ -165,6 +216,7 @@ export function AppearancePage({ values }: { values: Record<string, unknown> }) 
 				initial={false}
 				animate={{ opacity: windows ? 1 : 0.4 }}
 				style={{ pointerEvents: windows ? "auto" : "none" }}
+				inert={!windows}
 			>
 				<Block>
 					<Row
@@ -249,10 +301,11 @@ export function AppearancePage({ values }: { values: Record<string, unknown> }) 
 
 			<Card>
 				{glassSupported && (
-					<Row label={t("appearance.glass.label")} desc={t("appearance.glass.desc")}>
+					<Row label={t("appearance.glass.label")} desc={t("appearance.glass.desc")} disabled={isGlassTheme}>
 						<Segmented
 							options={GLASS_LEVELS.map((level) => ({ value: level, label: t(`appearance.glass.${level}`) }))}
-							value={glassLevel(readSetting(values, appearanceSettings.glass))}
+							value={effectiveGlass}
+							disabled={isGlassTheme}
 							onChange={(level) => setSetting(appearanceSettings.glass, level)}
 						/>
 					</Row>

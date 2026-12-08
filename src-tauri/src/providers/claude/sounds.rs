@@ -62,6 +62,9 @@ pub fn play(app: &AppHandle, alert: Alert, test: bool) {
         if settings.get(enabled_key).and_then(|v| v.as_bool()) != Some(true) {
             return;
         }
+        if !sound::should_play(app, sound::Category::Alerts) {
+            return;
+        }
         let mut last = LAST.lock().unwrap();
         let slot = &mut last[alert as usize];
         let now = now_ms();
@@ -76,6 +79,8 @@ pub fn play(app: &AppHandle, alert: Alert, test: bool) {
         .filter(|p| p.is_file());
     let (name, bytes) = alert.bundled();
     if let Some(path) = custom.or_else(|| sound::bundled(app, name, bytes)) {
-        sound::file(&path);
+        let vol = sound::volume_percent(app);
+        let category = (!test).then_some(sound::Category::Alerts);
+        sound::file_with_volume(app, category, &path, vol);
     }
 }

@@ -50,12 +50,42 @@ pub fn serve(activities: Activities) {
             respond(req, 403, Some(json!({ "error": "cross-origin requests are forbidden" })));
             continue;
         }
-        let mut body = String::new();
-        let _ = req.as_reader().take(MAX_BODY).read_to_string(&mut body);
+        let body = match read_limited_body(req.as_reader(), MAX_BODY) {
+            Ok(body) => body,
+            Err((status, msg)) => {
+                respond(req, status, Some(json!({ "error": msg })));
+                continue;
+            }
+        };
         let (status, payload) = route(&activities, &req, &body);
         respond(req, status, payload);
     }
     activities.set_api_port(None);
+}
+
+fn read_limited_body<R: Read>(reader: R, max_body: u64) -> Result<String, (u16, &'static str)> {
+    let mut bytes = Vec::new();
+    reader
+        .take(max_body.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| (400, "failed to read request body"))?;
+    if bytes.len() as u64 > max_body {
+        return Err((413, "payload too large (max 8 MiB)"));
+    }
+    String::from_utf8(bytes).map_err(|_| (400, "body must be valid UTF-8"))
+}
+
+fn not_found_payload() -> Value {
+    json!({
+        "error": "route not found",
+        "routes": [
+            "GET /status",
+            "POST /notify",
+            "POST /activity",
+            "DELETE /activity/{id}",
+            "POST /claude/hook",
+        ],
+    })
 }
 
 fn respond(req: Request, status: u16, payload: Option<Value>) {
@@ -118,13 +148,7 @@ fn route(activities: &Activities, req: &Request, body: &str) -> (u16, Option<Val
                 (404, Some(json!({ "error": "activity not found" })))
             }
         }
-        _ => (
-            404,
-            Some(json!({
-                "error": "route not found",
-                "routes": ["GET /status", "POST /notify", "POST /activity", "DELETE /activity/{id}"],
-            })),
-        ),
+        _ => (404, Some(not_found_payload())),
     }
 }
 
@@ -193,7 +217,8 @@ fn to_activity(r: ActivityRequest, notify: bool) -> Option<Activity> {
     if title.is_none() && progress.is_none() {
         return None;
     }
-    let duration = match r.duration.filter(|d| d.is_finite() && *d > 0.0) {
+    let explicit_duration = r.duration.filter(|d| d.is_finite() && *d > 0.0);
+    let duration = match explicit_duration {
         Some(d) => Some(Duration::from_secs_f64(d.min(86_400.0))),
         None if notify => Some(Duration::from_secs(5)),
         None => None,
@@ -208,6 +233,7 @@ fn to_activity(r: ActivityRequest, notify: bool) -> Option<Activity> {
         color: r.color.filter(|c| is_hex_color(c)),
         progress,
         expires_at: duration.map(|d| now_ms() + d.as_millis() as u64),
+        fixed_duration: explicit_duration.is_some(),
         priority: r.priority.unwrap_or(50).clamp(0, 99),
         // Only web links: an HTTP caller must never make us launch a file or protocol.
         action: r
@@ -308,5 +334,43 @@ mod tests {
         assert!(a.action.is_none());
         assert!(a.color.is_none());
         assert!(a.expires_at.is_some());
+        assert!(!a.fixed_duration);
+    }
+
+    #[test]
+    fn marks_explicit_duration_as_fixed() {
+        let a = to_activity(
+            ActivityRequest {
+                title: Some("Long deploy".into()),
+                duration: Some(120.0),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap();
+        assert!(a.fixed_duration);
+        assert!(a.expires_at.is_some());
+    }
+
+    #[test]
+    fn read_limited_body_rejects_oversize_with_413_and_invalid_utf8_with_400() {
+        let ok = read_limited_body(b"hello".as_slice(), 8).unwrap();
+        assert_eq!(ok, "hello");
+
+        let exact = read_limited_body(b"12345678".as_slice(), 8).unwrap();
+        assert_eq!(exact, "12345678");
+
+        let too_large = read_limited_body(b"123456789".as_slice(), 8).unwrap_err();
+        assert_eq!(too_large.0, 413);
+
+        let bad_utf8 = read_limited_body([0xffu8, 0xfe].as_slice(), 8).unwrap_err();
+        assert_eq!(bad_utf8.0, 400);
+    }
+
+    #[test]
+    fn not_found_routes_include_claude_hook() {
+        let body = not_found_payload();
+        let routes = body["routes"].as_array().unwrap();
+        assert!(routes.iter().any(|r| r.as_str() == Some("POST /claude/hook")));
     }
 }
