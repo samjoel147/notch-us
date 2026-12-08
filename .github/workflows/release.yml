@@ -115,7 +115,7 @@ jobs:
           tagName: v__VERSION__
           releaseName: Notch Us v__VERSION__
           releaseBody: ${{ steps.notes.outputs.body }}
-          uploadUpdaterJson: true
+          uploadUpdaterJson: false
           releaseDraft: false
           prerelease: false
 
