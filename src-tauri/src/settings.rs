@@ -92,6 +92,7 @@ pub fn set(app: &AppHandle, key: &str, value: Value) {
 }
 
 /// Remove every setting key matching `pred`, persisting and broadcasting if any changed.
+#[allow(dead_code)] // Shared M1 foundation API consumed by M5 plugin_uninstall
 pub fn remove_matching<F: Fn(&str) -> bool>(app: &AppHandle, pred: F) {
     let Some(settings) = app.try_state::<Settings>() else {
         return;

@@ -52,19 +52,19 @@ export const askModule: IslandModule = {
 			icon: glyph(16),
 			compact: running
 				? {
-						left: (
-							<>
-								{glyph(18)}
-								<span className="text-[13px] font-[650]">{isOllama ? "Ollama" : "Claude"}</span>
-							</>
-						),
-						right: (
-							<span className="max-w-37.5 truncate text-[12px] text-text-dim">
-								{state?.status ? statusText(t, state.status) : ""}
-							</span>
-						),
-						width: 320,
-					}
+					left: (
+						<>
+							{glyph(18)}
+							<span className="text-[13px] font-[650]">{isOllama ? "Ollama" : "Claude"}</span>
+						</>
+					),
+					right: (
+						<span className="max-w-37.5 truncate text-[12px] text-text-dim">
+							{state?.status ? statusText(t, state.status) : ""}
+						</span>
+					),
+					width: 320,
+				}
 				: undefined,
 			expanded: <AskPanel state={state} />,
 			expandedSize: { width: 560, height: messages ? 350 : attachments.length ? 275 : 238 },
